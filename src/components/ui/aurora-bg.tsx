@@ -40,6 +40,12 @@ export function AuroraBg({ className }: { className?: string }) {
     window.addEventListener("mousemove", handleMouse);
     window.addEventListener("mouseleave", handleLeave);
 
+    // Identity palette-driven waves: cyan signal, bone highlight, ink deep.
+    const signalRGB = "56,225,255";
+    const boneRGB = "233,237,242";
+    const inkRGB = "4,6,8";
+    const incidentSoft = "255,180,84";
+
     function smoothNoise(x: number, y: number, t: number): number {
       const v = Math.sin(x * 2.0 + t * 0.4) * Math.cos(y * 1.8 + t * 0.3)
         + Math.sin(x * 1.3 - y * 0.7 + t * 0.5) * 0.6
@@ -55,9 +61,9 @@ export function AuroraBg({ className }: { className?: string }) {
       ctx!.clearRect(0, 0, W, H);
 
       const layers = [
-        { h: 260, s: 70, l: 35, speed: 0.4, amp: 0.12 },
-        { h: 300, s: 60, l: 25, speed: 0.6, amp: 0.10 },
-        { h: 220, s: 50, l: 20, speed: 0.3, amp: 0.15 },
+        { color: signalRGB, speed: 0.4, amp: 0.12 },
+        { color: boneRGB, speed: 0.6, amp: 0.10 },
+        { color: inkRGB, speed: 0.3, amp: 0.15 },
       ];
 
       for (const layer of layers) {
@@ -77,8 +83,7 @@ export function AuroraBg({ className }: { className?: string }) {
           const ny = Math.sin(angle) * layer.amp + my * 0.2;
           const n = smoothNoise(nx + p * 2, ny + p, t);
           const alpha = 0.08 + 0.12 * (1 + n) * (1 - p * 0.5);
-          const shift = n * 15;
-          grad.addColorStop(p, `hsla(${layer.h + shift}, ${layer.s}%, ${layer.l + p * 10}%, ${alpha})`);
+          grad.addColorStop(p, `rgba(${layer.color}, ${alpha})`);
         }
 
         ctx!.fillStyle = grad;
@@ -88,8 +93,8 @@ export function AuroraBg({ className }: { className?: string }) {
       const gx = 0.5 + (mx - 0.5) * 0.4;
       const gy = 0.5 + (my - 0.5) * 0.4;
       const glow = ctx!.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, Math.max(W, H) * 0.4);
-      glow.addColorStop(0, "rgba(180, 140, 255, 0.06)");
-      glow.addColorStop(0.5, "rgba(140, 180, 255, 0.03)");
+      glow.addColorStop(0, `rgba(${incidentSoft}, 0.14)`);
+      glow.addColorStop(0.5, `rgba(${boneRGB}, 0.12)`);
       glow.addColorStop(1, "transparent");
       ctx!.fillStyle = glow;
       ctx!.fillRect(0, 0, W, H);

@@ -1,7 +1,7 @@
 "use client";
 import React, { createContext, useContext, useState, useCallback, type ReactNode } from "react";
 
-export type BackgroundId = "neural" | "aurora" | "particle-swarm" | "wave-grid" | "gradient-flow";
+export type BackgroundId = "neural" | "aurora" | "particle-swarm" | "wave-grid" | "gradient-flow" | "depth-field";
 
 export interface BackgroundDef {
   id: BackgroundId;
@@ -11,6 +11,7 @@ export interface BackgroundDef {
 }
 
 export const backgrounds: BackgroundDef[] = [
+  { id: "depth-field", name: "Depth", icon: "◈", description: "Full-page 3D particle depth field" },
   { id: "neural", name: "Neural", icon: "◆", description: "Connected nodes with mouse influence" },
   { id: "aurora", name: "Aurora", icon: "✦", description: "Smooth aurora waves with glow" },
   { id: "particle-swarm", name: "Particles", icon: "●", description: "Floating particle swarm" },
@@ -24,12 +25,12 @@ interface BackgroundCtx {
 }
 
 const BackgroundContext = createContext<BackgroundCtx>({
-  currentBg: "neural",
+  currentBg: "depth-field",
   setBg: () => {},
 });
 
 export function BackgroundProvider({ children }: { children: ReactNode }) {
-  const [currentBg, setCurrentBg] = useState<BackgroundId>("neural");
+  const [currentBg, setCurrentBg] = useState<BackgroundId>("depth-field");
 
   const setBg = useCallback((id: BackgroundId) => {
     setCurrentBg(id);

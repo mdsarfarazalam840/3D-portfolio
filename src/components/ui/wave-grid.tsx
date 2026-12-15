@@ -1,11 +1,19 @@
 "use client";
 import React, { useRef, useEffect } from "react";
+import { identity } from "@/lib/identity";
 
 export function WaveGrid({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mouseRef = useRef({ x: -9999, y: -9999 });
   const rafRef = useRef<number>(0);
   const timeRef = useRef(0);
+
+  const withAlpha = (hex: string, a: number) => {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${a})`;
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -78,11 +86,17 @@ export function WaveGrid({ className }: { className?: string }) {
           const bright = 0.25 + 0.35 * (1 - distNorm);
           const alpha = 0.2 + 0.5 * Math.max(0, Math.sin(x * 0.005 + y * 0.005 + t) * 0.5 + 0.5);
 
-          const h = 200 + Math.sin(x * 0.003 + y * 0.003 + t * 0.5) * 30;
+          // Identity palette: signal cyan field, bone at the pointer, rare amber crest
+          const crest = Math.sin(x * 0.003 + y * 0.003 + t * 0.5);
+          const flare = crest > 0.94 && ripple > 8;
+          const hot = dist < 130;
+          const dotColor = flare
+            ? withAlpha(identity.incident, alpha * 0.95)
+            : withAlpha(hot ? identity.bone : identity.signal, alpha * (hot ? 0.9 : 0.5 + 0.3 * crest));
 
           ctx!.beginPath();
           ctx!.arc(sx, sy, 1.5 + z * 0.02, 0, Math.PI * 2);
-          ctx!.fillStyle = `hsla(${h}, 70%, ${55 + z * 0.3}%, ${alpha * bright})`;
+          ctx!.fillStyle = dotColor;
           ctx!.fill();
         }
       }

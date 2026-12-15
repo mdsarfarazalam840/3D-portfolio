@@ -1,28 +1,35 @@
-import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { KineticTypographyLoader } from "@/components/ui/loading-animation";
-import UniqueLoading from "@/components/ui/morph-loading";
-import { motion, useInView, AnimatePresence } from "framer-motion";
+import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import { GitHubCalendar } from "react-github-calendar";
 import { BackgroundProvider, useBackground } from "@/lib/backgrounds";
 import { BgSwitcher } from "@/components/ui/bg-switcher";
+import { AuroraText } from "@/components/ui/aurora-text";
+import { Meteors } from "@/components/ui/meteors";
+import { NumberTicker } from "@/components/ui/number-ticker";
+import { TextReveal } from "@/components/ui/text-reveal";
+import { Magnetic, ShimmerButton, SpotlightCard } from "@/components/ui/spotlight-card";
+import { ScrollProgress } from "@/components/ui/scroll-progress";
 const NeuralBackground = lazy(() => import("@/components/ui/neural-background").then(m => ({ default: m.NeuralBackground })));
 const AuroraBg = lazy(() => import("@/components/ui/aurora-bg").then(m => ({ default: m.AuroraBg })));
 const ParticleSwarm = lazy(() => import("@/components/ui/particle-swarm").then(m => ({ default: m.ParticleSwarm })));
 const WaveGrid = lazy(() => import("@/components/ui/wave-grid").then(m => ({ default: m.WaveGrid })));
 const GradientFlow = lazy(() => import("@/components/ui/gradient-flow").then(m => ({ default: m.GradientFlow })));
+const PersistentPageLayer = lazy(() => import("@/components/core/PersistentPageLayer"));
 import SimpleMarquee from "@/components/ui/simple-marquee";
 import CenterUnderline from "@/components/ui/underline-center";
 import ComesInGoesOutUnderline from "@/components/ui/underline-comes-in-goes-out";
 import GoesOutComesInUnderline from "@/components/ui/underline-goes-out-comes-in";
 import { featuredProjects, type Project } from "@/data/projects";
+import { detectQualityTier } from "@/lib/identity";
+import CoreStage from "@/components/core/CoreStage";
 
-const HeroScene = lazy(() => import("./components/hero-scene"));
+gsap.registerPlugin(ScrollTrigger);
+
 const resumePdf = import.meta.env.VITE_RESUME_URL?.trim() || new URL("../SRE-Sarfaraz.pdf", import.meta.url).href;
 const resumeFileName = "Md-Sarfaraz-Alam-Resume.pdf";
-const profileImage = new URL("../IMG_5287.PNG", import.meta.url).href;
-const profileImageWebp = new URL("../public/IMG_5287.webp", import.meta.url).href;
 const githubUsername = "mdsarfarazalam840";
 const spotifyProfileUrl = "https://open.spotify.com/user/oj1xerhb9fby7dckdhp0yw3no";
 
@@ -206,7 +213,13 @@ function mergeProjects(curated: Project[], generated?: Project[]): Project[] {
 
 function AppBackground() {
   const { currentBg } = useBackground();
+  const [backgroundTier, setBackgroundTier] = useState<0 | 1 | 2>(0);
+  useEffect(() => {
+    setBackgroundTier(detectQualityTier());
+  }, []);
   switch (currentBg) {
+    case "depth-field":
+      return <PersistentPageLayer tier={backgroundTier} />;
     case "neural":
       return <NeuralBackground className="neural-bg" />;
     case "aurora":
@@ -234,34 +247,9 @@ function useIsMobile() {
   return isMobile;
 }
 
-function LazyHeroScene() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(true);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setVisible(entry.isIntersecting);
-      },
-      { threshold: 0, rootMargin: "600px 0px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div ref={ref} style={{ width: "100%", height: "100%" }}>
-      <Suspense fallback={<div className="hero-canvas__fallback" />}>
-        <HeroScene paused={!visible} />
-      </Suspense>
-    </div>
-  );
-}
-
 function App() {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const coreShellRef = useRef<HTMLElement | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
   const cursorRef = useRef<HTMLDivElement | null>(null);
   const cursorCoreRef = useRef<HTMLDivElement | null>(null);
@@ -288,8 +276,19 @@ function App() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 10500);
-    return () => clearTimeout(timer);
+    // Loader is a curtain, not a gate: lift it once the document is ready so
+    // the Core lands in the first seconds, with a hard cap for safety.
+    let timer = window.setTimeout(() => setIsLoading(false), 2600);
+    const onReady = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setIsLoading(false), 400);
+    };
+    if (document.readyState === "complete") onReady();
+    else window.addEventListener("load", onReady, { once: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("load", onReady);
+    };
   }, []);
 
   const calendarTheme = useMemo(
@@ -549,22 +548,61 @@ function App() {
     };
 
     const loadSpotify = async () => {
-      try {
-        const endpoint = import.meta.env.VITE_SPOTIFY_NOW_PLAYING_URL?.trim();
-        if (!endpoint) return;
+      // Try the live proxy first (ListenBrainz worker with KV history).
+      const endpoint = import.meta.env.VITE_SPOTIFY_NOW_PLAYING_URL?.trim();
+      let fromProxy = false;
 
-        const res = await fetch(endpoint, { cache: "no-store" });
-        if (!res.ok) throw new Error("Spotify fetch failed");
-
-        const data = (await res.json()) as { tracks: SpotifyTrack[]; nowPlaying: SpotifyTrack | null };
-        if (!cancelled) {
-          setSpotifyTracks(data.tracks);
-          setSpotifyNowPlaying(data.nowPlaying);
-          setSpotifyError(false);
+      if (endpoint) {
+        try {
+          const res = await fetch(endpoint, { cache: "no-store" });
+          if (res.ok) {
+            const data = (await res.json()) as { tracks: SpotifyTrack[]; nowPlaying: SpotifyTrack | null };
+            // Guard against malformed payloads.
+            if (Array.isArray(data.tracks)) {
+              if (!cancelled) {
+                setSpotifyTracks(data.tracks);
+                setSpotifyNowPlaying(data.nowPlaying);
+                setSpotifyError(false);
+              }
+              fromProxy = true;
+            }
+          }
+        } catch (err) {
+          console.warn("Spotify proxy fetch failed:", err);
         }
-      } catch (err) {
-        console.warn("Spotify fetch failed:", err);
-        if (!cancelled) setSpotifyError(true);
+      }
+
+      // If proxy failed or wasn't configured, fall back to the generated snapshot
+      // which carries a widget image URL and profile link.
+      if (!fromProxy && !cancelled) {
+        try {
+          const snapshot = await loadGeneratedSnapshot();
+          const widgetUrl = snapshot?.spotify?.widgetUrl;
+          const profileUrl = snapshot?.spotify?.profileUrl ?? spotifyProfileUrl;
+
+          // Build a minimal track list from the widget URL (embed as pseudo-track)
+          // so the widget still renders something useful.
+          if (widgetUrl) {
+            const fallbackTrack: SpotifyTrack = {
+              title: "Open Spotify",
+              artist: "Recently played snapshot",
+              albumArt: widgetUrl,
+              playedAt: snapshot.generatedAt ?? new Date().toISOString(),
+              url: profileUrl,
+            };
+            if (!cancelled) {
+              setSpotifyTracks([fallbackTrack]);
+              setSpotifyNowPlaying(null);
+              setSpotifyError(false); // not an error; graceful fallback
+            }
+          } else {
+            if (!cancelled) setSpotifyError(true);
+          }
+        } catch (err) {
+          console.warn("Spotify snapshot fallback failed:", err);
+          // Keep whatever is already on screen; only flip the error flag.
+          if (!cancelled) setSpotifyError(true);
+        }
       }
     };
 
@@ -741,6 +779,11 @@ function App() {
     });
     lenisRef.current = lenis;
 
+    // Keep GSAP ScrollTrigger in step with Lenis so the 3D choreography and
+    // the DOM animations read the same scroll position.
+    lenis.on("scroll", ScrollTrigger.update);
+    ScrollTrigger.refresh();
+
     let frameId = 0;
     const raf = (time: number) => {
       lenis.raf(time);
@@ -754,6 +797,31 @@ function App() {
       lenis.destroy();
     };
   }, [isMobile]);
+
+  // Choreographed hero exit: the Core drifts slower than the page as you
+  // scroll past it (parallax depth), then hands off to the next scene. Starts
+  // only once the sticky stage releases at the end of the descent runway.
+  useEffect(() => {
+    if (isLoading) return;
+    const stage = document.querySelector<HTMLElement>(".core-stage");
+    if (!stage) return;
+    const tween = gsap.to(stage, {
+      yPercent: 14,
+      scale: 0.9,
+      opacity: 0.25,
+      ease: "none",
+      scrollTrigger: {
+        trigger: ".core-scene-shell",
+        start: "bottom 95%",
+        end: "bottom top",
+        scrub: 0.5,
+      },
+    });
+    return () => {
+      tween.scrollTrigger?.kill();
+      tween.kill();
+    };
+  }, [isLoading]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1038,14 +1106,18 @@ function App() {
       {isLoading ? (
         <motion.div
           key="loader"
-          className="fixed inset-0 flex items-center justify-center bg-black"
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.6, ease: [0.33, 1, 0.68, 1] }}
+          className="boot-screen"
+          exit={{ opacity: 0, filter: "blur(8px)" }}
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
         >
-          <div className="flex flex-col items-center gap-12">
-            <UniqueLoading variant="morph" size="lg" />
-            <KineticTypographyLoader />
+          <div className="boot-mark">
+            <span className="boot-mark__ring" aria-hidden="true" />
+            <span className="boot-mark__monogram">MS</span>
           </div>
+          <div className="boot-line" aria-hidden="true">
+            <span />
+          </div>
+          <p className="boot-caption">Initializing core · Azure reliability stack</p>
         </motion.div>
       ) : (
         <motion.div
@@ -1057,6 +1129,7 @@ function App() {
           transition={{ duration: 0.6, ease: [0.33, 1, 0.68, 1] }}
         >
       <Suspense fallback={null}><AppBackground /></Suspense>
+      <ScrollProgress />
       {isMobile && <div className="liquid-field" aria-hidden="true" />}
       {!isMobile && <canvas className="particle-canvas" ref={particleCanvasRef} />}
       {!isMobile && <div className="cursor-ring" ref={cursorRef}>
@@ -1260,101 +1333,73 @@ function App() {
 
       <main className="portfolio-main" id="top">
         <motion.section
-          className="scene-section hero-scene"
+          className="core-scene-shell"
           id="story"
+          ref={coreShellRef}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6 }}
         >
-          <div className="section-wash" aria-hidden="true" />
+          <div className="core-sticky">
+            <div className="section-wash" aria-hidden="true" />
 
-          <motion.div
-            className="hero-copy"
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.2 }}
-          >
-            <motion.p
-              className="hero-kicker"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.3 }}
-            >
-              Azure / AKS / observability / CI-CD / incident response
-            </motion.p>
-
-            <h1 className="hero-title" aria-label={heroLines.join(" ")}>
-              {heroLines.map((line, index) => (
-                <span className="reveal-line" key={line}>
-                  <motion.span
-                    className="reveal-line__inner"
-                    initial={{ y: "110%" }}
-                    animate={{ y: "0%" }}
-                    transition={{ duration: 0.8, delay: 0.4 + index * 0.1, ease: [0.33, 1, 0.68, 1] }}
-                  >
-                    {line}
-                  </motion.span>
-                </span>
-              ))}
-            </h1>
-
-            <motion.p
-              className="hero-summary"
-              initial={{ opacity: 0, y: 28 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.9, delay: 0.7 }}
-            >
-              I build calmer systems. Over the last 4+ years I have reduced MTTR, tuned cloud cost, improved AKS
-              reliability, and supported enterprise production workloads where failure has real operational weight.
-            </motion.p>
+            <CoreStage descentTarget={coreShellRef} />
 
             <motion.div
-              className="hero-actions"
-              initial={{ opacity: 0, y: 28 }}
+              className="hero-copy core-copy"
+              initial={{ opacity: 0, y: 40 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.9, delay: 0.8 }}
+              transition={{ duration: 0.8, delay: 0.2 }}
             >
-              <a className="text-button text-button--solid" href="#work">
-                View selected work
-              </a>
-              <a className="text-button" href="https://github.com/mdsarfarazalam840">
-                GitHub
-              </a>
-            </motion.div>
-          </motion.div>
+              <motion.p
+                className="hero-kicker"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, delay: 0.3 }}
+              >
+                Azure / AKS / observability / CI-CD / incident response
+              </motion.p>
 
-          <motion.div
-            className="hero-visual"
-            initial={{ opacity: 0, y: 28 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.9, delay: 0.5 }}
-          >
-            <motion.div
-              className="hero-stage"
-              animate={{ y: [-18, 0, -18] }}
-              transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
-            >
-              <div className="hero-canvas" aria-hidden="true">
-                <LazyHeroScene />
-              </div>
+              <h1 className="hero-title" aria-label={heroLines.join(" ")}>
+                {heroLines.map((line, index) => (
+                  <span className="reveal-line" key={line}>
+                    <motion.span
+                      className="reveal-line__inner"
+                      initial={{ y: "110%" }}
+                      animate={{ y: "0%" }}
+                      transition={{ duration: 0.9, delay: 0.4 + index * 0.12, ease: [0.16, 1, 0.3, 1] }}
+                    >
+                      {index === heroLines.length - 1 ? <AuroraText>{line}</AuroraText> : line}
+                    </motion.span>
+                  </span>
+                ))}
+              </h1>
+
+              <motion.p
+                className="hero-summary"
+                initial={{ opacity: 0, y: 28 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.9, delay: 0.7 }}
+              >
+                I build calmer systems. Over the last 4+ years I have reduced MTTR, tuned cloud cost, improved AKS
+                reliability, and supported enterprise production workloads where failure has real operational weight.
+              </motion.p>
 
               <motion.div
-                className="portrait-frame"
-                animate={{ y: [-18, 0, -18] }}
-                transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
+                className="hero-actions"
+                initial={{ opacity: 0, y: 28 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.9, delay: 0.8 }}
               >
-                <motion.div
-                  className="portrait-ring"
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 12, repeat: Infinity, ease: "linear" }}
-                />
-                <div className="portrait-core">
-                  <picture>
-                    <source media="(max-width: 768px)" srcSet={profileImageWebp} type="image/webp" />
-                    <source media="(min-width: 769px)" srcSet={profileImage} type="image/png" />
-                    <img alt="Portrait of Md Sarfaraz Alam" className="portrait-image" src={profileImage} />
-                  </picture>
-                </div>
+                <Magnetic strength={6}>
+                  <ShimmerButton href="#work">
+                    View selected work
+                    <span aria-hidden="true">↓</span>
+                  </ShimmerButton>
+                </Magnetic>
+                <a className="text-button" href="https://github.com/mdsarfarazalam840">
+                  GitHub ↗
+                </a>
               </motion.div>
 
               <motion.div
@@ -1366,8 +1411,19 @@ function App() {
                 <span>Now</span>
                 <p>Improving Azure reliability, reducing incident noise, and building release confidence.</p>
               </motion.div>
+
+              <motion.p
+                className="core-scroll-hint"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 1.6, duration: 0.8 }}
+                aria-hidden="true"
+              >
+                Scroll to descend the stack
+                <span className="core-scroll-hint__line" />
+              </motion.p>
             </motion.div>
-          </motion.div>
+          </div>
         </motion.section>
 
         <motion.section
@@ -1397,7 +1453,9 @@ function App() {
                 viewport={{ once: false, amount: 0.5 }}
                 transition={{ duration: 1, delay: index * 0.08, ease: [0.33, 1, 0.68, 1] }}
               >
-                <span className="impact-value">{point.value}</span>
+                <span className="impact-value">
+                  <NumberTicker value={point.value} delay={index * 0.12} />
+                </span>
                 <div>
                   <h2>{point.label}</h2>
                   <p>{point.detail}</p>
@@ -1432,15 +1490,15 @@ function App() {
               { content: "cta", delay: 0.1 },
               { content: "spotify", delay: 0.2 },
             ].map((item) => (
-              <motion.article
+              <motion.div
                 key={item.content}
-                className={`live-card live-card--${item.content}`}
                 initial={{ opacity: 0, y: 42 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: false, amount: 0.3 }}
                 whileHover={{ y: -4 }}
                 transition={{ duration: 1, delay: item.delay, ease: [0.33, 1, 0.68, 1] }}
               >
+              <SpotlightCard className={`live-card live-card--${item.content}`}>
                 <div className="live-card__head">
                   <span>{item.content === "github" ? "Sarfaraz's Github" : item.content === "cta" ? "Visitors" : "Last played"}</span>
                   <a href={item.content === "spotify" ? spotifyProfileUrl : `https://github.com/${githubUsername}`}>
@@ -1539,8 +1597,13 @@ function App() {
                           </div>
                         </a>
                       )}
-                      {spotifyError ? (
-                        <div className="live-empty">Spotify data unavailable.</div>
+                      {spotifyError && !spotifyNowPlaying ? (
+                        <div className="live-empty">
+                          <a href={spotifyProfileUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--signal-cyan)" }}>
+                            Open Spotify
+                          </a>
+                          {" · "}Signal weak, proxy refreshing
+                        </div>
                       ) : spotifyTracks.length === 0 && !spotifyNowPlaying ? (
                         <div className="live-empty">No recently played tracks.</div>
                       ) : (
@@ -1568,7 +1631,8 @@ function App() {
                     </div>
                   </motion.div>
                 )}
-              </motion.article>
+              </SpotlightCard>
+              </motion.div>
             ))}
           </div>
         </motion.section>
@@ -1592,7 +1656,6 @@ function App() {
             <p className="scene-label">Experience</p>
             <h2>Production work, told as operating narrative not resume dump.</h2>
           </motion.div>
-
           <div className="story-list">
             {experienceStories.map((story, index) => (
               <motion.article
@@ -1705,24 +1768,29 @@ function App() {
           </motion.div>
 
           <motion.div
-            className="capability-cloud"
-            initial={{ opacity: 0, y: 42 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: false, amount: 0.5 }}
-            transition={{ duration: 1, delay: 0.1, ease: [0.33, 1, 0.68, 1] }}
+            initial={{ opacity: 0 }}
+            whileInView={{ opacity: 1 }}
+            viewport={{ once: false, amount: 0.3 }}
+            transition={{ duration: 0.6 }}
           >
-            {capabilityGroups.map((item, index) => (
-              <motion.span
-                key={item}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 0.92, y: 0 }}
-                viewport={{ once: false, amount: 0.5 }}
-                whileHover={{ scale: 1.1, color: "#00d4ff" }}
-                transition={{ duration: 0.4, delay: index * 0.03 }}
+            <div className="capability-marquee-wrap">
+              <SimpleMarquee
+                className="w-full"
+                baseVelocity={5}
+                repeat={3}
+                direction="right"
+                slowdownOnHover
               >
-                {item}
-              </motion.span>
-            ))}
+                {capabilityGroups.map((item) => (
+                  <span
+                    key={item}
+                    className="capability-chip"
+                  >
+                    {item}
+                  </span>
+                ))}
+              </SimpleMarquee>
+            </div>
           </motion.div>
         </motion.section>
 
@@ -1735,6 +1803,19 @@ function App() {
           transition={{ duration: 0.4 }}
         >
           <div className="section-wash" aria-hidden="true" />
+          <Meteors number={16} />
+          <motion.p
+            className="contact-mega"
+            initial={{ opacity: 0, y: 60 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: false, amount: 0.4 }}
+            transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+          >
+            Let&apos;s build
+            <br />
+            <span className="contact-mega__muted">something reliable.</span>
+          </motion.p>
+
           <div className="contact-layout">
             <motion.div
               className="contact-copy"
@@ -1749,6 +1830,11 @@ function App() {
                 Best fit for teams that care about release discipline, observability quality, AKS operations, incident
                 response, and measurable production improvement.
               </p>
+              <div className="contact-cta-row">
+                <Magnetic strength={6}>
+                  <ShimmerButton href="mailto:md.sarfarazalam840@gmail.com">Start a conversation</ShimmerButton>
+                </Magnetic>
+              </div>
             </motion.div>
 
             <motion.div
@@ -1846,6 +1932,22 @@ function App() {
             />
           </div>
         </motion.section>
+
+        <footer className="site-footer" aria-hidden="true">
+          <div className="footer-inner">
+            <p className="footer-copyright">
+              Built with React · Three.js · Framer Motion · Tailwind · Lenis
+            </p>
+            <p className="footer-copyright">
+              &copy; {new Date().getFullYear()} Md Sarfaraz Alam
+            </p>
+            <div className="footer-links">
+              <a href="https://github.com/mdsarfarazalam840" target="_blank" rel="noopener noreferrer">GitHub</a>
+              <a href="mailto:md.sarfarazalam840@gmail.com">Email</a>
+              <a href="https://www.linkedin.com/in/mdsarfarazalam840/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+            </div>
+          </div>
+        </footer>
       </main>
     </motion.div>
       )}

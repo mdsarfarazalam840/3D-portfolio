@@ -15,6 +15,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id: string) {
+          if (id.includes("node_modules/three/build/three.webgpu") || id.includes("node_modules/three/build/three.tsl")) {
+            return "vendor-three-webgpu";
+          }
           if (id.includes("node_modules/three") || id.includes("node_modules/@react-three")) {
             return "vendor-three";
           }

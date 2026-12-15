@@ -1,5 +1,13 @@
 "use client";
 import React, { useRef, useEffect } from "react";
+import { identity } from "@/lib/identity";
+
+const withAlpha = (hex: string, a: number) => {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+};
 
 interface Particle {
   x: number;
@@ -8,7 +16,8 @@ interface Particle {
   vy: number;
   size: number;
   alpha: number;
-  hue: number;
+  /** Locked-palette swarm: signal cyan live particles, bone highlights. */
+  kind: "signal" | "bone" | "incident";
 }
 
 export function ParticleSwarm({ className }: { className?: string }) {
@@ -47,7 +56,7 @@ export function ParticleSwarm({ className }: { className?: string }) {
         vy: (Math.random() - 0.5) * 0.4,
         size: Math.random() * 2.5 + 1,
         alpha: Math.random() * 0.5 + 0.2,
-        hue: Math.random() * 60 + 180,
+        kind: Math.random() < 0.75 ? "signal" : Math.random() < 0.95 ? "bone" : "incident",
       }));
     }
 
@@ -108,14 +117,18 @@ export function ParticleSwarm({ className }: { className?: string }) {
         const pulse = 0.7 + Math.sin(p.x * 0.003 + p.y * 0.003 + Date.now() * 0.001) * 0.3;
         const r = p.size * pulse;
 
+        // Locked palette per kind: signal = cyan, bone = white-soft, incident = amber.
+        const base = p.kind === "signal" ? identity.signal : p.kind === "bone" ? identity.bone : identity.incident;
+        const color = withAlpha(base, p.alpha * pulse);
+
         ctx!.beginPath();
         ctx!.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx!.fillStyle = `hsla(${p.hue}, 80%, 65%, ${p.alpha * pulse})`;
+        ctx!.fillStyle = color;
         ctx!.fill();
 
         ctx!.beginPath();
         ctx!.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
-        ctx!.fillStyle = `hsla(${p.hue}, 80%, 65%, ${p.alpha * 0.15 * pulse})`;
+        ctx!.fillStyle = withAlpha(base, p.alpha * 0.15 * pulse);
         ctx!.fill();
       }
 

@@ -1,6 +1,7 @@
 "use client";
 import React, { useRef, useEffect, useCallback } from "react";
 import gsap from "gsap";
+import { identity } from "@/lib/identity";
 
 interface Node {
   x: number;
@@ -11,6 +12,8 @@ interface Node {
   color: string;
   pulse: number;
   pulseSpeed: number;
+  /** Nodes marked as incidents burn amber; everything else stays on-palette. */
+  incident: boolean;
 }
 
 interface Edge {
@@ -30,28 +33,23 @@ export function NeuralBackground({ className }: { className?: string }) {
   const smoothedMouseRef = useRef({ x: mouseRef.current.x, y: mouseRef.current.y });
   const gradientRef = useRef<{ angle: number; color1: string; color2: string; color3: string }>({
     angle: 135,
-    color1: "#0a0a0a",
-    color2: "#111318",
-    color3: "#0a0a0a",
+    color1: identity.ink,
+    color2: identity.inkRaised,
+    color3: identity.signalDeep,
   });
 
-  const colors = [
-    "rgba(255, 166, 71, 0.6)",   // Warm orange
-    "rgba(0, 212, 255, 0.6)",    // Cyan
-    "rgba(138, 43, 226, 0.5)",   // Purple
-    "rgba(255, 255, 255, 0.4)",  // White
-    "rgba(0, 255, 136, 0.4)",    // Mint
-  ];
-
-  const gradientColors = {
-    primary: ["#0a0a0a", "#111318", "#0d1117", "#161b22"],
-    accent: ["#0a1628", "#1a1a2e", "#16213e", "#0f3460"],
-  };
+  // Locked palette: bone is the traffic, signal cyan is the live path,
+  // amber is spent only on a single incident node per frame.
+  const bone = "rgba(233, 237, 242, 0.45)";
+  const signal = "rgba(56, 225, 255, 0.55)";
+  const signalDeep = "rgba(27, 126, 148, 0.5)";
+  const incident = "rgba(255, 180, 84, 0.7)";
+  const colors = [bone, signal, signalDeep, bone, signal];
 
   const createNodes = useCallback((width: number, height: number) => {
     const isMobile = width < 768;
     const nodeCount = Math.min(Math.floor((width * height) / (isMobile ? 30000 : 15000)), isMobile ? 30 : 60);
-    nodesRef.current = Array.from({ length: nodeCount }, () => ({
+    nodesRef.current = Array.from({ length: nodeCount }, (_, index) => ({
       x: Math.random() * width,
       y: Math.random() * height,
       vx: (Math.random() - 0.5) * 0.3,
@@ -60,8 +58,10 @@ export function NeuralBackground({ className }: { className?: string }) {
       color: colors[Math.floor(Math.random() * colors.length)],
       pulse: Math.random() * Math.PI * 2,
       pulseSpeed: Math.random() * 0.02 + 0.01,
+      // One amber node in the whole mesh, chosen at build time.
+      incident: index % 23 === 7,
     }));
-  }, []);
+  }, [colors]);
 
   const applyMouseInfluence = useCallback(() => {
     const { x: mx, y: my, speed } = mouseRef.current;
@@ -130,13 +130,16 @@ export function NeuralBackground({ className }: { className?: string }) {
       const speedBoost = 1 + mouseRef.current.speed * 0.3;
       const currentRadius = node.radius * (1 + pulseFactor * 0.3) * speedBoost;
 
+      // The incident node beats faster than the rest of the mesh.
+      const beat = node.incident ? 0.5 + Math.sin(node.pulse * 4) * 0.5 : pulseFactor;
       const gradient = ctx.createRadialGradient(node.x, node.y, 0, node.x, node.y, currentRadius * 4);
       const intensityBoost = 1 + mouseRef.current.speed * 0.5;
-      gradient.addColorStop(0, node.color.replace(/[\d.]+\)$/, (m) => `${parseFloat(m) * intensityBoost})`));
+      const tint = node.incident ? incident : node.color;
+      gradient.addColorStop(0, tint.replace(/[\d.]+\)$/, (m) => `${parseFloat(m) * intensityBoost})`));
       gradient.addColorStop(1, "transparent");
 
       ctx.beginPath();
-      ctx.arc(node.x, node.y, currentRadius, 0, Math.PI * 2);
+      ctx.arc(node.x, node.y, currentRadius * (node.incident ? 1 + beat * 0.6 : 1), 0, Math.PI * 2);
       ctx.fillStyle = gradient;
       ctx.fill();
     });
@@ -168,8 +171,11 @@ export function NeuralBackground({ className }: { className?: string }) {
       const gradient = ctx.createLinearGradient(edge.from.x, edge.from.y, edge.to.x, edge.to.y);
       const opacity1 = Math.min(boostedOpacity, 1);
       const opacity2 = Math.min(boostedOpacity * edge.proximity, 1);
-      gradient.addColorStop(0, `rgba(255, 255, 255, ${opacity1})`);
-      gradient.addColorStop(1, `rgba(255, 255, 255, ${opacity2})`);
+      // Bone connections with a signal-cyan core; an edge to an incident node burns amber.
+      const onIncident = edge.from.incident || edge.to.incident;
+      const edgeColor = onIncident ? "255, 180, 84" : "56, 225, 255";
+      gradient.addColorStop(0, `rgba(${edgeColor}, ${opacity1})`);
+      gradient.addColorStop(1, `rgba(${edgeColor}, ${opacity2})`);
 
       ctx.beginPath();
       ctx.moveTo(edge.from.x, edge.from.y);

@@ -1,12 +1,18 @@
 /**
- * Persistent page-level 3D layer: a WebGPU particle depth field that sits
+ * Persistent page-level 3D layer: a WebGL particle depth field that sits
  * behind the entire site. Two point clouds (fine dust + sparse glow) rotate and
  * parallax with pointer and scroll, and the camera dollies as the page scrolls,
  * so every section is framed inside a living 3D space.
  *
- *   - tier 0 / reduced motion: nothing mounted
+ *   - tier 0: not mounted; AppBackground paints the CSS starfield fallback
  *   - tier 1 (mobile / low power): fewer points, capped dpr
  *   - tier 2 (desktop): full depth field
+ *   - reduced motion: one static frame (frameloop="demand"), no animation
+ *
+ * Plain `WebGLRenderer` is deliberate: this layer only draws points, so it
+ * needs nothing from the WebGPU node pipeline, and WebGL is available on far
+ * more devices. If the context can't be created, `onUnavailable` lets the app
+ * fall back to a 2D canvas theme instead of leaving the page blank.
  *
  * All per-point data is static (computed once); the frame loop only touches a
  * group transform and the camera, so it stays allocation-free and cheap even
@@ -16,36 +22,44 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { WebGPURenderer } from "three/webgpu";
+import { WebGLRenderer } from "three";
 import type { GLProps } from "@react-three/fiber";
 import { coreProgress } from "@/lib/core-progress";
 import { prefersReducedMotion } from "@/lib/identity";
 
 interface Props {
   tier: 1 | 2;
+  reduced?: boolean;
+  onUnavailable?: () => void;
 }
 
-function PageLayerCanvas({ tier }: Props) {
+function PageLayerCanvas({ tier, reduced, onUnavailable }: Props) {
   const dpr = tier === 1 ? 1.25 : 1.6;
   const renderer = useMemo<GLProps>(() => {
-    return async (defaultProps) => {
-      const r = new WebGPURenderer({
-        canvas: defaultProps.canvas as HTMLCanvasElement | undefined,
-        antialias: true,
-        alpha: true,
-        powerPreference: "high-performance",
-      });
-      await r.init();
-      r.setPixelRatio(dpr);
-      return r;
+    return (defaultProps) => {
+      try {
+        const r = new WebGLRenderer({
+          canvas: defaultProps.canvas as HTMLCanvasElement | undefined,
+          antialias: true,
+          alpha: true,
+          powerPreference: "high-performance",
+        });
+        r.setPixelRatio(dpr);
+        return r;
+      } catch (error) {
+        console.warn("Depth field renderer unavailable, switching theme:", error);
+        onUnavailable?.();
+        // R3F needs a renderer back; hand it the one it would have built.
+        return new WebGLRenderer({ canvas: defaultProps.canvas as HTMLCanvasElement | undefined });
+      }
     };
-  }, [dpr]);
+  }, [dpr, onUnavailable]);
 
   return (
     <Canvas
       gl={renderer}
       camera={{ position: [0, 0, 28], fov: 45 }}
-      frameloop="always"
+      frameloop={reduced ? "demand" : "always"}
       dpr={[1, dpr]}
       style={{ position: "fixed", inset: 0, zIndex: 0 }}
     >
@@ -55,7 +69,7 @@ function PageLayerCanvas({ tier }: Props) {
 }
 
 /** Static per-point data, shared by the dust and glow layers. */
-function usePointCloud(tier: 1 | 2, count: number, radius: number) {
+function usePointCloud(count: number, radius: number) {
   return useMemo(() => {
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
@@ -79,21 +93,21 @@ function usePointCloud(tier: 1 | 2, count: number, radius: number) {
   }, [count, radius]);
 }
 
-function DepthField({ tier }: Props) {
+function DepthField({ tier }: { tier: 1 | 2 }) {
   const group = useRef<import("three").Group>(null);
   const pointer = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const dustCount = tier === 1 ? 900 : 2200;
   const glowCount = tier === 1 ? 60 : 140;
-  const dust = usePointCloud(tier, dustCount, tier === 1 ? 16 : 22);
-  const glow = usePointCloud(tier, glowCount, tier === 1 ? 15 : 21);
+  const dust = usePointCloud(dustCount, tier === 1 ? 16 : 22);
+  const glow = usePointCloud(glowCount, tier === 1 ? 15 : 21);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
       pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
     };
-    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mousemove", onMove, { passive: true });
     return () => window.removeEventListener("mousemove", onMove);
   }, []);
 
@@ -148,7 +162,13 @@ function DepthField({ tier }: Props) {
   );
 }
 
-export default function PersistentPageLayer({ tier }: { tier: 0 | 1 | 2 }) {
-  if (tier === 0 || prefersReducedMotion()) return null;
-  return <PageLayerCanvas tier={tier} />;
+export default function PersistentPageLayer({
+  tier,
+  onUnavailable,
+}: {
+  tier: 0 | 1 | 2;
+  onUnavailable?: () => void;
+}) {
+  if (tier === 0) return null;
+  return <PageLayerCanvas tier={tier} reduced={prefersReducedMotion()} onUnavailable={onUnavailable} />;
 }

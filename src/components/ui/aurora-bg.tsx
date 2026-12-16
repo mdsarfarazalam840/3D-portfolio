@@ -1,122 +1,100 @@
 "use client";
-import React, { useRef, useEffect } from "react";
+/**
+ * Aurora: layered flowing ribbons of light over the ink field.
+ *
+ * Enhanced on the shared theme engine: four ribbon layers (signal, bone, deep
+ * teal, and a rare amber crest) each sweep on their own phase, a soft bloom
+ * follows the pointer, and the whole thing renders one static frame under
+ * reduced motion instead of animating.
+ */
+import { useThemeCanvas, rgba, type ThemeFrame } from "@/lib/use-theme-canvas";
+import { identity } from "@/lib/identity";
+
+const SIGNAL: [number, number, number] = [56, 225, 255];
+const BONE: [number, number, number] = [233, 237, 242];
+const DEEP: [number, number, number] = [27, 126, 148];
+const AMBER: [number, number, number] = [255, 180, 84];
+
+interface Ribbon {
+  color: [number, number, number];
+  speed: number;
+  amp: number;
+  y: number;
+  thickness: number;
+  phase: number;
+}
+
+const RIBBONS: Ribbon[] = [
+  { color: SIGNAL, speed: 0.32, amp: 0.16, y: 0.32, thickness: 0.22, phase: 0 },
+  { color: BONE, speed: 0.5, amp: 0.12, y: 0.5, thickness: 0.15, phase: 1.7 },
+  { color: DEEP, speed: 0.22, amp: 0.2, y: 0.66, thickness: 0.3, phase: 3.1 },
+  { color: AMBER, speed: 0.4, amp: 0.08, y: 0.42, thickness: 0.06, phase: 4.6 },
+];
+
+function noise(x: number, y: number, t: number): number {
+  const v =
+    Math.sin(x * 2.0 + t * 0.4) * Math.cos(y * 1.8 + t * 0.3) +
+    Math.sin(x * 1.3 - y * 0.7 + t * 0.5) * 0.6 +
+    Math.sin(x * 0.5 + y * 1.1 + t * 0.2) * 0.4;
+  return v / 2;
+}
 
 export function AuroraBg({ className }: { className?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const mouseRef = useRef({ x: 0.5, y: 0.5 });
-  const rafRef = useRef<number>(0);
+  const canvasRef = useThemeCanvas(paint, { maxDpr: 2, mobileDpr: 1.5 });
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  return <canvas ref={canvasRef} className={className} style={{ position: "fixed", inset: 0, zIndex: 0 }} />;
 
-    let W: number, H: number;
+  function paint({ ctx, width, height, time, pointer }: ThemeFrame) {
+    const w = width;
+    const h = height;
+    const t = time * 0.6;
 
-    function resize() {
-      const isMobile = window.innerWidth < 768;
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 3);
-      W = window.innerWidth;
-      H = window.innerHeight;
-      canvas!.width = W * dpr;
-      canvas!.height = H * dpr;
-      canvas!.style.width = W + "px";
-      canvas!.style.height = H + "px";
-      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
+    ctx.fillStyle = identity.ink;
+    ctx.fillRect(0, 0, w, h);
 
-    resize();
-    window.addEventListener("resize", resize);
+    const mx = pointer.active ? pointer.x / w : 0.5;
+    const my = pointer.active ? pointer.y / h : 0.5;
 
-    const handleMouse = (e: MouseEvent) => {
-      mouseRef.current.x = e.clientX / W;
-      mouseRef.current.y = e.clientY / H;
-    };
-    const handleLeave = () => {
-      mouseRef.current.x = 0.5;
-      mouseRef.current.y = 0.5;
-    };
-    window.addEventListener("mousemove", handleMouse);
-    window.addEventListener("mouseleave", handleLeave);
+    // Ribbons: each is a vertical gradient band whose center wanders with
+    // layered sine noise, brighter near the pointer.
+    for (const ribbon of RIBBONS) {
+      const steps = 12;
+      for (let i = 0; i < steps; i++) {
+        const p = i / steps;
+        const nx = p * 3 + mx * 0.4;
+        const center = ribbon.y + Math.sin(nx * 2 + t * ribbon.speed + ribbon.phase) * ribbon.amp
+          + noise(nx, ribbon.y * 2, t * ribbon.speed) * ribbon.amp * 0.8;
+        const bandY = (center + my * 0.06) * h;
+        const bandH = ribbon.thickness * h * (0.6 + 0.4 * Math.sin(p * Math.PI));
+        const near = 1 - Math.min(1, Math.abs(bandY - my * h) / (h * 0.6));
+        const alpha = (0.05 + near * 0.1) * Math.sin(p * Math.PI);
 
-    // Identity palette-driven waves: cyan signal, bone highlight, ink deep.
-    const signalRGB = "56,225,255";
-    const boneRGB = "233,237,242";
-    const inkRGB = "4,6,8";
-    const incidentSoft = "255,180,84";
-
-    function smoothNoise(x: number, y: number, t: number): number {
-      const v = Math.sin(x * 2.0 + t * 0.4) * Math.cos(y * 1.8 + t * 0.3)
-        + Math.sin(x * 1.3 - y * 0.7 + t * 0.5) * 0.6
-        + Math.sin(x * 0.5 + y * 1.1 + t * 0.2) * 0.4;
-      return v / 2;
-    }
-
-    function animate(ts: number) {
-      const t = ts * 0.0003;
-      const mx = mouseRef.current.x;
-      const my = mouseRef.current.y;
-
-      ctx!.clearRect(0, 0, W, H);
-
-      const layers = [
-        { color: signalRGB, speed: 0.4, amp: 0.12 },
-        { color: boneRGB, speed: 0.6, amp: 0.10 },
-        { color: inkRGB, speed: 0.3, amp: 0.15 },
-      ];
-
-      for (const layer of layers) {
-        const grad = ctx!.createRadialGradient(
-          W * (0.5 + (mx - 0.5) * 0.3),
-          H * (0.5 + (my - 0.5) * 0.3),
-          0,
-          W * 0.5,
-          H * 0.5,
-          Math.max(W, H) * 0.8,
-        );
-
-        for (let i = 0; i <= 10; i++) {
-          const p = i / 10;
-          const angle = p * Math.PI * 4 + t * layer.speed;
-          const nx = Math.cos(angle) * layer.amp + mx * 0.2;
-          const ny = Math.sin(angle) * layer.amp + my * 0.2;
-          const n = smoothNoise(nx + p * 2, ny + p, t);
-          const alpha = 0.08 + 0.12 * (1 + n) * (1 - p * 0.5);
-          grad.addColorStop(p, `rgba(${layer.color}, ${alpha})`);
-        }
-
-        ctx!.fillStyle = grad;
-        ctx!.fillRect(0, 0, W, H);
+        const g = ctx.createLinearGradient(0, bandY - bandH, 0, bandY + bandH);
+        g.addColorStop(0, rgba(ribbon.color, 0));
+        g.addColorStop(0.5, rgba(ribbon.color, Math.max(alpha, 0)));
+        g.addColorStop(1, rgba(ribbon.color, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect((p / steps) * w, 0, w / steps + 1, h);
       }
-
-      const gx = 0.5 + (mx - 0.5) * 0.4;
-      const gy = 0.5 + (my - 0.5) * 0.4;
-      const glow = ctx!.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, Math.max(W, H) * 0.4);
-      glow.addColorStop(0, `rgba(${incidentSoft}, 0.14)`);
-      glow.addColorStop(0.5, `rgba(${boneRGB}, 0.12)`);
-      glow.addColorStop(1, "transparent");
-      ctx!.fillStyle = glow;
-      ctx!.fillRect(0, 0, W, H);
-
-      rafRef.current = requestAnimationFrame(animate);
     }
 
-    rafRef.current = requestAnimationFrame(animate);
+    // Pointer bloom: a warm-cool halo that only exists while the pointer is in.
+    if (pointer.active) {
+      const bx = pointer.x;
+      const by = pointer.y;
+      const bloom = ctx.createRadialGradient(bx, by, 0, bx, by, Math.max(w, h) * 0.35);
+      bloom.addColorStop(0, rgba(BONE, 0.08 + pointer.speed * 0.04));
+      bloom.addColorStop(0.35, rgba(SIGNAL, 0.05));
+      bloom.addColorStop(1, "transparent");
+      ctx.fillStyle = bloom;
+      ctx.fillRect(0, 0, w, h);
+    }
 
-    return () => {
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("mousemove", handleMouse);
-      window.removeEventListener("mouseleave", handleLeave);
-      cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className={className}
-      style={{ position: "fixed", inset: 0, zIndex: 0 }}
-    />
-  );
+    // Grain-free vignette keeps the corners ink.
+    const vignette = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
+    vignette.addColorStop(0, "transparent");
+    vignette.addColorStop(1, rgba([4, 6, 8], 0.55));
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+  }
 }

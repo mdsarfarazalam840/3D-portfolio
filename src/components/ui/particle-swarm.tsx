@@ -1,13 +1,20 @@
 "use client";
-import React, { useRef, useEffect } from "react";
+/**
+ * Particle Swarm: a drifting field of glowing motes. Most are signal cyan,
+ * some are bone highlights, and a rare amber one marks the incident accent.
+ *
+ * Enhanced on the shared theme engine: the pointer now deflects particles with
+ * a distance falloff (instead of attracting everything), nearby particles
+ * connect with hairline strands, and each mote's glow breathes on its own
+ * phase so the swarm reads as alive rather than uniformly pulsing.
+ */
+import { useRef } from "react";
+import { useThemeCanvas, rgba, type ThemeFrame } from "@/lib/use-theme-canvas";
 import { identity } from "@/lib/identity";
 
-const withAlpha = (hex: string, a: number) => {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r},${g},${b},${a})`;
-};
+const SIGNAL: [number, number, number] = [56, 225, 255];
+const BONE: [number, number, number] = [233, 237, 242];
+const AMBER: [number, number, number] = [255, 180, 84];
 
 interface Particle {
   x: number;
@@ -16,140 +23,104 @@ interface Particle {
   vy: number;
   size: number;
   alpha: number;
-  /** Locked-palette swarm: signal cyan live particles, bone highlights. */
+  phase: number;
   kind: "signal" | "bone" | "incident";
 }
 
+function spawn(width: number, height: number): Particle[] {
+  const isMobile = width < 768;
+  const count = Math.min(Math.floor((width * height) / (isMobile ? 24000 : 12000)), isMobile ? 65 : 130);
+  return Array.from({ length: count }, () => {
+    const roll = Math.random();
+    return {
+      x: Math.random() * width,
+      y: Math.random() * height,
+      vx: (Math.random() - 0.5) * 0.4,
+      vy: (Math.random() - 0.5) * 0.4,
+      size: Math.random() * 2.5 + 1,
+      alpha: Math.random() * 0.5 + 0.2,
+      phase: Math.random() * Math.PI * 2,
+      kind: roll < 0.75 ? "signal" : roll < 0.95 ? "bone" : "incident",
+    };
+  });
+}
+
 export function ParticleSwarm({ className }: { className?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const mouseRef = useRef({ x: -9999, y: -9999 });
-  const particlesRef = useRef<Particle[]>([]);
-  const rafRef = useRef<number>(0);
+  const swarmRef = useRef<{ width: number; height: number; items: Particle[] }>({ width: 0, height: 0, items: [] });
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  const canvasRef = useThemeCanvas(paint, { maxDpr: 2, mobileDpr: 1.5 });
 
-    let W: number, H: number;
+  return <canvas ref={canvasRef} className={className} style={{ position: "fixed", inset: 0, zIndex: 0 }} />;
 
-    function resize() {
-      const isMobile = window.innerWidth < 768;
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 3);
-      W = window.innerWidth;
-      H = window.innerHeight;
-      canvas!.width = W * dpr;
-      canvas!.height = H * dpr;
-      canvas!.style.width = W + "px";
-      canvas!.style.height = H + "px";
-      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
+  function paint({ ctx, width, height, time, delta, pointer }: ThemeFrame) {
+    if (swarmRef.current.width !== width || swarmRef.current.height !== height) {
+      swarmRef.current = { width, height, items: spawn(width, height) };
     }
+    const particles = swarmRef.current.items;
 
-    function initParticles() {
-      const isMobile = W < 768;
-      const count = Math.min(Math.floor((W * H) / (isMobile ? 24000 : 12000)), isMobile ? 65 : 130);
-      particlesRef.current = Array.from({ length: count }, () => ({
-        x: Math.random() * W,
-        y: Math.random() * H,
-        vx: (Math.random() - 0.5) * 0.4,
-        vy: (Math.random() - 0.5) * 0.4,
-        size: Math.random() * 2.5 + 1,
-        alpha: Math.random() * 0.5 + 0.2,
-        kind: Math.random() < 0.75 ? "signal" : Math.random() < 0.95 ? "bone" : "incident",
-      }));
-    }
+    ctx.fillStyle = identity.ink;
+    ctx.fillRect(0, 0, width, height);
 
-    resize();
-    initParticles();
+    const mx = pointer.active ? pointer.x : -9999;
+    const my = pointer.active ? pointer.y : -9999;
 
-    window.addEventListener("resize", () => {
-      resize();
-      initParticles();
-    });
+    for (const p of particles) {
+      const dx = p.x - mx;
+      const dy = p.y - my;
+      const dist = Math.hypot(dx, dy);
 
-    const handleMouse = (e: MouseEvent) => {
-      mouseRef.current.x = e.clientX;
-      mouseRef.current.y = e.clientY;
-    };
-    const handleLeave = () => {
-      mouseRef.current.x = -9999;
-      mouseRef.current.y = -9999;
-    };
-    window.addEventListener("mousemove", handleMouse);
-    window.addEventListener("mouseleave", handleLeave);
-
-    function animate() {
-      ctx!.clearRect(0, 0, W, H);
-
-      const mx = mouseRef.current.x;
-      const my = mouseRef.current.y;
-
-      for (const p of particlesRef.current) {
-        const dx = mx - p.x;
-        const dy = my - p.y;
-        const dist = Math.hypot(dx, dy);
-
-        if (dist < 250) {
-          const force = (250 - dist) / 250 * 0.06;
-          p.vx += (dx / dist) * force;
-          p.vy += (dy / dist) * force;
-        }
-
-        const maxV = 2;
-        const spd = Math.hypot(p.vx, p.vy);
-        if (spd > maxV) {
-          p.vx = (p.vx / spd) * maxV;
-          p.vy = (p.vy / spd) * maxV;
-        }
-
-        p.vx *= 0.99;
-        p.vy *= 0.99;
-
-        p.x += p.vx;
-        p.y += p.vy;
-
-        if (p.x < -10) p.x = W + 10;
-        if (p.x > W + 10) p.x = -10;
-        if (p.y < -10) p.y = H + 10;
-        if (p.y > H + 10) p.y = -10;
-
-        const pulse = 0.7 + Math.sin(p.x * 0.003 + p.y * 0.003 + Date.now() * 0.001) * 0.3;
-        const r = p.size * pulse;
-
-        // Locked palette per kind: signal = cyan, bone = white-soft, incident = amber.
-        const base = p.kind === "signal" ? identity.signal : p.kind === "bone" ? identity.bone : identity.incident;
-        const color = withAlpha(base, p.alpha * pulse);
-
-        ctx!.beginPath();
-        ctx!.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx!.fillStyle = color;
-        ctx!.fill();
-
-        ctx!.beginPath();
-        ctx!.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
-        ctx!.fillStyle = withAlpha(base, p.alpha * 0.15 * pulse);
-        ctx!.fill();
+      // Deflection: particles near the pointer are pushed away, hardest at the center.
+      if (dist < 250 && dist > 0.001) {
+        const force = ((250 - dist) / 250) * 0.9;
+        p.vx += (dx / dist) * force * delta * 30;
+        p.vy += (dy / dist) * force * delta * 30;
       }
 
-      rafRef.current = requestAnimationFrame(animate);
+      const maxV = 2;
+      const spd = Math.hypot(p.vx, p.vy);
+      if (spd > maxV) {
+        p.vx = (p.vx / spd) * maxV;
+        p.vy = (p.vy / spd) * maxV;
+      }
+      p.vx *= 0.99;
+      p.vy *= 0.99;
+      p.x += p.vx;
+      p.y += p.vy;
+
+      if (p.x < -10) p.x = width + 10;
+      if (p.x > width + 10) p.x = -10;
+      if (p.y < -10) p.y = height + 10;
+      if (p.y > height + 10) p.y = -10;
+
+      const breath = 0.7 + Math.sin(time * 1.6 + p.phase) * 0.3;
+      const r = p.size * breath;
+      const base = p.kind === "signal" ? SIGNAL : p.kind === "bone" ? BONE : AMBER;
+
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(base, p.alpha * 0.14 * breath);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(base, p.alpha * breath);
+      ctx.fill();
     }
 
-    animate();
-
-    return () => {
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("mousemove", handleMouse);
-      window.removeEventListener("mouseleave", handleLeave);
-      cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className={className}
-      style={{ position: "fixed", inset: 0, zIndex: 0 }}
-    />
-  );
+    // Constellation strands between close particles: gives the swarm structure.
+    for (let i = 0; i < particles.length; i++) {
+      const a = particles[i];
+      for (let j = i + 1; j < particles.length; j++) {
+        const b = particles[j];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (d > 90) continue;
+        ctx.strokeStyle = rgba(SIGNAL, (1 - d / 90) * 0.12);
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+  }
 }

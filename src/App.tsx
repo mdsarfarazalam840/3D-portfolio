@@ -17,6 +17,9 @@ const AuroraBg = lazy(() => import("@/components/ui/aurora-bg").then(m => ({ def
 const ParticleSwarm = lazy(() => import("@/components/ui/particle-swarm").then(m => ({ default: m.ParticleSwarm })));
 const WaveGrid = lazy(() => import("@/components/ui/wave-grid").then(m => ({ default: m.WaveGrid })));
 const GradientFlow = lazy(() => import("@/components/ui/gradient-flow").then(m => ({ default: m.GradientFlow })));
+const Lattice = lazy(() => import("@/components/ui/lattice").then(m => ({ default: m.Lattice })));
+const EmberField = lazy(() => import("@/components/ui/ember-field").then(m => ({ default: m.EmberField })));
+const DepthFallback = lazy(() => import("@/components/ui/depth-fallback").then(m => ({ default: m.DepthFallback })));
 const PersistentPageLayer = lazy(() => import("@/components/core/PersistentPageLayer"));
 import SimpleMarquee from "@/components/ui/simple-marquee";
 import CenterUnderline from "@/components/ui/underline-center";
@@ -212,22 +215,36 @@ function mergeProjects(curated: Project[], generated?: Project[]): Project[] {
 }
 
 function AppBackground() {
-  const { currentBg } = useBackground();
+  const { currentBg, depthUnavailable, reportUnavailable } = useBackground();
   const [backgroundTier, setBackgroundTier] = useState<0 | 1 | 2>(0);
   useEffect(() => subscribeQualityTier(setBackgroundTier), []);
   switch (currentBg) {
     case "depth-field":
-      return <PersistentPageLayer tier={backgroundTier} />;
+      if (depthUnavailable || backgroundTier === 0) {
+        // Render the CSS starfield full-time: either the 3D layer already
+        // failed this session, or there's no compositor on this device.
+        return <DepthFallback className="depth-fallback--fixed" />;
+      }
+      return (
+        <PersistentPageLayer
+          tier={backgroundTier}
+          onUnavailable={reportUnavailable}
+        />
+      );
     case "neural":
       return <NeuralBackground className="neural-bg" />;
     case "aurora":
       return <AuroraBg className="neural-bg" />;
-    case "particle-swarm":
-      return <ParticleSwarm className="neural-bg" />;
+    case "lattice":
+      return <Lattice className="neural-bg" />;
     case "wave-grid":
       return <WaveGrid className="neural-bg" />;
+    case "particle-swarm":
+      return <ParticleSwarm className="neural-bg" />;
     case "gradient-flow":
       return <GradientFlow className="neural-bg" />;
+    case "ember-field":
+      return <EmberField className="neural-bg" />;
   }
 }
 

@@ -1,6 +1,15 @@
 "use client";
-import React, { useRef, useEffect, useCallback } from "react";
-import gsap from "gsap";
+/**
+ * Neural: connected node mesh with pointer influence. The palette is locked:
+ * bone is the quiet traffic, signal cyan is the live path, amber is spent on
+ * a single incident node that beats faster and pings a ring every few seconds.
+ *
+ * Enhanced on the shared theme engine: edges carry a traveling pulse that
+ * passes along the mesh, the incident node radiates a ping ring, and the whole
+ * canvas pauses itself offscreen and under reduced motion.
+ */
+import { useRef } from "react";
+import { useThemeCanvas, rgba, type ThemeFrame } from "@/lib/use-theme-canvas";
 import { identity } from "@/lib/identity";
 
 interface Node {
@@ -9,283 +18,163 @@ interface Node {
   vx: number;
   vy: number;
   radius: number;
-  color: string;
+  color: [number, number, number];
   pulse: number;
   pulseSpeed: number;
-  /** Nodes marked as incidents burn amber; everything else stays on-palette. */
   incident: boolean;
 }
 
-interface Edge {
-  from: Node;
-  to: Node;
-  opacity: number;
-  proximity: number;
-}
+const BONE: [number, number, number] = [233, 237, 242];
+const SIGNAL: [number, number, number] = [56, 225, 255];
+const DEEP: [number, number, number] = [6, 34, 43];
+const AMBER: [number, number, number] = [255, 180, 84];
 
-export function NeuralBackground({ className }: { className?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const nodesRef = useRef<Node[]>([]);
-  const edgesRef = useRef<Edge[]>([]);
-  const animationRef = useRef<number>(0);
-  const mouseRef = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2, speed: 0 });
-  const lastMouseRef = useRef({ x: mouseRef.current.x, y: mouseRef.current.y, time: performance.now() });
-  const smoothedMouseRef = useRef({ x: mouseRef.current.x, y: mouseRef.current.y });
-  const gradientRef = useRef<{ angle: number; color1: string; color2: string; color3: string }>({
-    angle: 135,
-    color1: identity.ink,
-    color2: identity.inkRaised,
-    color3: identity.signalDeep,
-  });
+const MAX_EDGE = 150;
 
-  // Locked palette: bone is the traffic, signal cyan is the live path,
-  // amber is spent only on a single incident node per frame.
-  const bone = "rgba(233, 237, 242, 0.45)";
-  const signal = "rgba(56, 225, 255, 0.55)";
-  const signalDeep = "rgba(27, 126, 148, 0.5)";
-  const incident = "rgba(255, 180, 84, 0.7)";
-  const colors = [bone, signal, signalDeep, bone, signal];
-
-  const createNodes = useCallback((width: number, height: number) => {
-    const isMobile = width < 768;
-    const nodeCount = Math.min(Math.floor((width * height) / (isMobile ? 30000 : 15000)), isMobile ? 30 : 60);
-    nodesRef.current = Array.from({ length: nodeCount }, (_, index) => ({
+function spawn(width: number, height: number): Node[] {
+  const isMobile = width < 768;
+  const count = Math.min(Math.floor((width * height) / (isMobile ? 30000 : 15000)), isMobile ? 30 : 60);
+  return Array.from({ length: count }, (_, index) => {
+    const roll = Math.random();
+    const color = roll < 0.5 ? BONE : roll < 0.8 ? DEEP : SIGNAL;
+    return {
       x: Math.random() * width,
       y: Math.random() * height,
       vx: (Math.random() - 0.5) * 0.3,
       vy: (Math.random() - 0.5) * 0.3,
       radius: Math.random() * 2 + 1,
-      color: colors[Math.floor(Math.random() * colors.length)],
+      color,
       pulse: Math.random() * Math.PI * 2,
       pulseSpeed: Math.random() * 0.02 + 0.01,
       // One amber node in the whole mesh, chosen at build time.
       incident: index % 23 === 7,
-    }));
-  }, [colors]);
+    };
+  });
+}
 
-  const applyMouseInfluence = useCallback(() => {
-    const { x: mx, y: my, speed } = mouseRef.current;
-    const influenceRadius = 200 + speed * 80;
+export function NeuralBackground({ className }: { className?: string }) {
+  const nodesRef = useRef<{ width: number; height: number; items: Node[] }>({ width: 0, height: 0, items: [] });
 
-    nodesRef.current.forEach((node) => {
-      const dx = mx - node.x;
-      const dy = my - node.y;
-      const dist = Math.hypot(dx, dy);
+  const canvasRef = useThemeCanvas(paint, { maxDpr: 2, mobileDpr: 1.5 });
 
-      if (dist < influenceRadius) {
-        const force = ((influenceRadius - dist) / influenceRadius) * (0.08 + speed * 0.04);
-        const angle = Math.atan2(dy, dx);
+  return <canvas ref={canvasRef} className={className} style={{ position: "fixed", inset: 0, zIndex: 0 }} />;
 
-        node.vx -= Math.cos(angle) * force;
-        node.vy -= Math.sin(angle) * force;
-      }
-    });
-  }, []);
+  function paint({ ctx, width, height, time, delta, pointer }: ThemeFrame) {
+    if (nodesRef.current.width !== width || nodesRef.current.height !== height) {
+      nodesRef.current = { width, height, items: spawn(width, height) };
+    }
+    const nodes = nodesRef.current.items;
 
-  const draw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
-    const { angle, color1, color2, color3 } = gradientRef.current;
-    const rad = (angle * Math.PI) / 180;
-    const x1 = width / 2 - Math.cos(rad) * width;
-    const y1 = height / 2 - Math.sin(rad) * height;
-    const x2 = width / 2 + Math.cos(rad) * width;
-    const y2 = height / 2 + Math.sin(rad) * height;
-
-    const bgGradient = ctx.createLinearGradient(x1, y1, x2, y2);
-    bgGradient.addColorStop(0, color1);
-    bgGradient.addColorStop(0.4, color2);
-    bgGradient.addColorStop(0.7, color3);
-    bgGradient.addColorStop(1, color1);
-
-    ctx.fillStyle = bgGradient;
+    // Gradient wash: ink field easing into signal deep.
+    const bg = ctx.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, identity.ink);
+    bg.addColorStop(0.5, identity.inkRaised);
+    bg.addColorStop(1, identity.signalDeep);
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    applyMouseInfluence();
+    const active = pointer.active;
+    const mx = active ? pointer.x : width / 2;
+    const my = active ? pointer.y : height / 2;
 
-    nodesRef.current.forEach((node) => {
-      const maxSpeed = 1.2 + mouseRef.current.speed * 0.5;
-      const speed = Math.hypot(node.vx, node.vy);
-      if (speed > maxSpeed) {
-        node.vx = (node.vx / speed) * maxSpeed;
-        node.vy = (node.vy / speed) * maxSpeed;
-      }
-
-      node.vx *= 0.98;
-      node.vy *= 0.98;
-
-      node.x += node.vx;
-      node.y += node.vy;
-
-      if (node.x < 0 || node.x > width) {
-        node.vx *= -0.8;
-        node.x = Math.max(0, Math.min(width, node.x));
-      }
-      if (node.y < 0 || node.y > height) {
-        node.vy *= -0.8;
-        node.y = Math.max(0, Math.min(height, node.y));
-      }
-
-      node.pulse += node.pulseSpeed;
-
-      const pulseFactor = 0.5 + Math.sin(node.pulse) * 0.5;
-      const speedBoost = 1 + mouseRef.current.speed * 0.3;
-      const currentRadius = node.radius * (1 + pulseFactor * 0.3) * speedBoost;
-
-      // The incident node beats faster than the rest of the mesh.
-      const beat = node.incident ? 0.5 + Math.sin(node.pulse * 4) * 0.5 : pulseFactor;
-      const gradient = ctx.createRadialGradient(node.x, node.y, 0, node.x, node.y, currentRadius * 4);
-      const intensityBoost = 1 + mouseRef.current.speed * 0.5;
-      const tint = node.incident ? incident : node.color;
-      gradient.addColorStop(0, tint.replace(/[\d.]+\)$/, (m) => `${parseFloat(m) * intensityBoost})`));
-      gradient.addColorStop(1, "transparent");
-
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, currentRadius * (node.incident ? 1 + beat * 0.6 : 1), 0, Math.PI * 2);
-      ctx.fillStyle = gradient;
-      ctx.fill();
-    });
-
-    edgesRef.current = [];
-    nodesRef.current.forEach((node, i) => {
-      nodesRef.current.slice(i + 1).forEach((other) => {
-        const dx = node.x - other.x;
-        const dy = node.y - other.y;
+    for (const n of nodes) {
+      if (active) {
+        const dx = mx - n.x;
+        const dy = my - n.y;
         const dist = Math.hypot(dx, dy);
-        const maxDist = 150 + mouseRef.current.speed * 30;
-
-        if (dist < maxDist) {
-          const proximity = 1 - dist / maxDist;
-          const opacity = proximity * 0.5;
-          edgesRef.current.push({ from: node, to: other, opacity, proximity });
+        const influence = 200 + pointer.speed * 80;
+        if (dist < influence) {
+          const force = ((influence - dist) / influence) * (0.4 + pointer.speed * 0.5);
+          n.vx -= (dx / (dist || 1)) * force * delta * 6;
+          n.vy -= (dy / (dist || 1)) * force * delta * 6;
         }
-      });
-    });
+      }
+      const maxSpeed = 1.2 + pointer.speed * 0.5;
+      const speed = Math.hypot(n.vx, n.vy);
+      if (speed > maxSpeed) {
+        n.vx = (n.vx / speed) * maxSpeed;
+        n.vy = (n.vy / speed) * maxSpeed;
+      }
+      n.vx *= 0.98;
+      n.vy *= 0.98;
+      n.x += n.vx;
+      n.y += n.vy;
+      if (n.x < 0 || n.x > width) {
+        n.vx *= -0.8;
+        n.x = Math.max(0, Math.min(width, n.x));
+      }
+      if (n.y < 0 || n.y > height) {
+        n.vy *= -0.8;
+        n.y = Math.max(0, Math.min(height, n.y));
+      }
+      n.pulse += n.pulseSpeed;
+    }
 
-    edgesRef.current.forEach((edge) => {
-      const mouseDist = Math.min(
-        Math.hypot(mouseRef.current.x - edge.from.x, mouseRef.current.y - edge.from.y),
-        Math.hypot(mouseRef.current.x - edge.to.x, mouseRef.current.y - edge.to.y)
-      );
-      const mouseInfluence = mouseDist < 150 ? 1 - mouseDist / 150 : 0;
-      const boostedOpacity = edge.opacity * (1 + mouseInfluence * 0.8 + mouseRef.current.speed * 0.3);
+    // Edges: bone-cored strands that heat toward signal near the pointer and
+    // carry a traveling pulse along their length.
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const reach = MAX_EDGE + pointer.speed * 30;
+        if (dist >= reach) continue;
 
-      const gradient = ctx.createLinearGradient(edge.from.x, edge.from.y, edge.to.x, edge.to.y);
-      const opacity1 = Math.min(boostedOpacity, 1);
-      const opacity2 = Math.min(boostedOpacity * edge.proximity, 1);
-      // Bone connections with a signal-cyan core; an edge to an incident node burns amber.
-      const onIncident = edge.from.incident || edge.to.incident;
-      const edgeColor = onIncident ? "255, 180, 84" : "56, 225, 255";
-      gradient.addColorStop(0, `rgba(${edgeColor}, ${opacity1})`);
-      gradient.addColorStop(1, `rgba(${edgeColor}, ${opacity2})`);
+        const proximity = 1 - dist / reach;
+        const nearPointer = active
+          ? Math.min(Math.hypot(mx - a.x, my - a.y), Math.hypot(mx - b.x, my - b.y))
+          : Infinity;
+        const heat = nearPointer < 150 ? 1 - nearPointer / 150 : 0;
+        const opacity = Math.min(proximity * (0.24 + heat * 0.5) * (1 + pointer.speed * 0.2), 1);
+
+        const incident = a.incident || b.incident;
+        const pulsePhase = (time * 0.35 + dist * 0.02) % 1;
+        const pulseWidth = Math.max(0, Math.sin(pulsePhase * Math.PI));
+        const edgeColor = incident ? AMBER : SIGNAL;
+
+        const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+        g.addColorStop(0, rgba(BONE, opacity * 0.7));
+        g.addColorStop(0.5 - pulseWidth * 0.2, rgba(BONE, opacity * 0.7));
+        g.addColorStop(0.5, rgba(edgeColor, Math.max(opacity, pulseWidth * 0.9)));
+        g.addColorStop(0.5 + pulseWidth * 0.2, rgba(BONE, opacity * 0.7));
+        g.addColorStop(1, rgba(BONE, opacity * 0.7));
+
+        ctx.strokeStyle = g;
+        ctx.lineWidth = 0.5 + proximity * 1.2 + heat * 1.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+
+    // Nodes: soft halo + bright core; the incident node pings a ring.
+    for (const n of nodes) {
+      const beat = n.incident ? 0.5 + Math.sin(n.pulse * 4) * 0.5 : 0.5 + Math.sin(n.pulse) * 0.5;
+      const radius = n.radius * (1 + beat * 0.4) * (1 + pointer.speed * 0.15);
+
+      if (n.incident) {
+        const cycle = (time + 3) % 4;
+        if (cycle < 1) {
+          const ring = cycle * 56;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.radius + ring, 0, Math.PI * 2);
+          ctx.strokeStyle = rgba(AMBER, (1 - cycle) * 0.5);
+          ctx.lineWidth = 1.5 * (1 - cycle);
+          ctx.stroke();
+        }
+      }
 
       ctx.beginPath();
-      ctx.moveTo(edge.from.x, edge.from.y);
-      ctx.lineTo(edge.to.x, edge.to.y);
-      ctx.strokeStyle = gradient;
-      ctx.lineWidth = 0.5 + edge.proximity * mouseInfluence * 1.5;
-      ctx.stroke();
-    });
-  }, [applyMouseInfluence]);
+      ctx.arc(n.x, n.y, radius * 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(n.color, 0.16 + beat * 0.12);
+      ctx.fill();
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const resize = () => {
-      const isMobile = window.innerWidth < 768;
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 3);
-      canvas.width = window.innerWidth * dpr;
-      canvas.height = window.innerHeight * dpr;
-      canvas.style.width = `${window.innerWidth}px`;
-      canvas.style.height = `${window.innerHeight}px`;
-      ctx.scale(dpr, dpr);
-      createNodes(window.innerWidth, window.innerHeight);
-    };
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const now = performance.now();
-      const prevX = lastMouseRef.current.x;
-      const prevY = lastMouseRef.current.y;
-      const prevTime = lastMouseRef.current.time || now;
-      const dt = Math.max(now - prevTime, 16);
-
-      const dx = e.clientX - prevX;
-      const dy = e.clientY - prevY;
-      mouseRef.current.speed = Math.min(Math.hypot(dx, dy) / dt * 2, 2);
-
-      lastMouseRef.current = { x: e.clientX, y: e.clientY, time: now };
-      mouseRef.current.x = e.clientX;
-      mouseRef.current.y = e.clientY;
-    };
-
-    const handleMouseLeave = () => {
-      gsap.to(mouseRef.current, {
-        speed: 0,
-        duration: 0.8,
-        ease: "power2.out",
-      });
-    };
-
-    const gsapGradient = gsap.to(gradientRef.current, {
-      angle: 315,
-      color1: "#0d1117",
-      color2: "#161b22",
-      color3: "#1a1a2e",
-      duration: 8,
-      ease: "sine.inOut",
-      repeat: -1,
-      yoyo: true,
-    });
-
-    const gsapColorShift = gsap.to(gradientRef.current, {
-      color2: "#1e3a5f",
-      color3: "#16213e",
-      duration: 12,
-      ease: "sine.inOut",
-      repeat: -1,
-      yoyo: true,
-      delay: 2,
-    });
-
-    resize();
-    window.addEventListener("resize", resize);
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseleave", handleMouseLeave);
-
-    const animate = () => {
-      smoothedMouseRef.current.x += (mouseRef.current.x - smoothedMouseRef.current.x) * 0.08;
-      smoothedMouseRef.current.y += (mouseRef.current.y - smoothedMouseRef.current.y) * 0.08;
-
-      mouseRef.current.x = smoothedMouseRef.current.x;
-      mouseRef.current.y = smoothedMouseRef.current.y;
-
-      draw(ctx, window.innerWidth, window.innerHeight);
-      animationRef.current = requestAnimationFrame(animate);
-    };
-
-    animate();
-
-    return () => {
-      gsapGradient.kill();
-      gsapColorShift.kill();
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseleave", handleMouseLeave);
-      cancelAnimationFrame(animationRef.current);
-    };
-  }, [createNodes, draw]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className={className}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 0,
-      }}
-    />
-  );
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(n.incident ? AMBER : n.color, 0.55 + beat * 0.4);
+      ctx.fill();
+    }
+  }
 }

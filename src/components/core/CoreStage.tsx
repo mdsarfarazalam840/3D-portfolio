@@ -14,7 +14,7 @@
 import { Suspense, lazy, useEffect, useRef, useState, type RefObject } from "react";
 import StaticCore from "./StaticCore";
 import { coreLayers, layerAtDescent, setCoreProgress } from "@/lib/core-progress";
-import { detectQualityTier, prefersReducedMotion, type QualityTier } from "@/lib/identity";
+import { prefersReducedMotion, subscribeQualityTier, type QualityTier } from "@/lib/identity";
 
 const CoreScene = lazy(() => import("./CoreScene"));
 
@@ -35,10 +35,11 @@ export default function CoreStage({ descentTarget }: { descentTarget: RefObject<
   const reducedMotion = useRef<boolean | null>(null);
   const [telemetry, setTelemetry] = useState<LiveTelemetry>(defaultTelemetry);
 
-  // Detect capability once, after mount (needs window/document).
+  // Detect capability once after mount, then keep it current across resizes so
+  // a desktop window never stays stuck on the mobile tier it measured first.
   useEffect(() => {
-    setTier(detectQualityTier());
     reducedMotion.current = prefersReducedMotion();
+    return subscribeQualityTier(setTier);
   }, []);
 
   // Pull real signal from the generated live-data snapshot when present.

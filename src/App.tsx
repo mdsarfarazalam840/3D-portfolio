@@ -23,7 +23,7 @@ import CenterUnderline from "@/components/ui/underline-center";
 import ComesInGoesOutUnderline from "@/components/ui/underline-comes-in-goes-out";
 import GoesOutComesInUnderline from "@/components/ui/underline-goes-out-comes-in";
 import { featuredProjects, type Project } from "@/data/projects";
-import { detectQualityTier } from "@/lib/identity";
+import { subscribeQualityTier } from "@/lib/identity";
 import CoreStage from "@/components/core/CoreStage";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -214,9 +214,7 @@ function mergeProjects(curated: Project[], generated?: Project[]): Project[] {
 function AppBackground() {
   const { currentBg } = useBackground();
   const [backgroundTier, setBackgroundTier] = useState<0 | 1 | 2>(0);
-  useEffect(() => {
-    setBackgroundTier(detectQualityTier());
-  }, []);
+  useEffect(() => subscribeQualityTier(setBackgroundTier), []);
   switch (currentBg) {
     case "depth-field":
       return <PersistentPageLayer tier={backgroundTier} />;

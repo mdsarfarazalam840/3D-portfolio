@@ -15,7 +15,7 @@ import { pass } from "three/tsl";
 import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
 
 export default function BloomPass({ strength = 0.9, radius = 0.4, threshold = 0.6 }: { strength?: number; radius?: number; threshold?: number }) {
-  const { gl, scene, camera, size } = useThree();
+  const { gl, scene, camera } = useThree();
 
   const pipeline = useMemo(() => {
     const renderer = gl as unknown as import("three/webgpu").WebGPURenderer;
@@ -26,10 +26,6 @@ export default function BloomPass({ strength = 0.9, radius = 0.4, threshold = 0.
     pipeline.outputNode = scenePassColor.add(bloomPass);
     return { pipeline, bloomPass };
   }, [gl, scene, camera, strength, radius, threshold]);
-
-  useEffect(() => {
-    pipeline.bloomPass.setSize(size.width, size.height);
-  }, [pipeline, size.width, size.height]);
 
   useEffect(() => () => pipeline.pipeline.dispose(), [pipeline]);
 

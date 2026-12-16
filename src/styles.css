@@ -962,6 +962,14 @@ button {
 .core-copy {
   order: 1;
   max-width: 34rem;
+  /* The sticky stage has overflow:hidden, so anything past the viewport is
+     silently clipped. Cap the copy at the usable height and let the extras
+     below yield instead of being cut mid-sentence. */
+  max-height: calc(100vh - 100px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
 }
 
 .core-scroll-hint {
@@ -1156,13 +1164,23 @@ button {
   }
 }
 
+/* ─── Tier-0 CSS Core fallback ─── */
+.static-core {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: min(60%, 380px);
-  aspect-ratio: 1;
-  animation: core-breathe 6s ease-in-out infinite;
+  .static-core {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(60%, 380px);
+    aspect-ratio: 1;
+    animation: core-breathe 6s ease-in-out infinite;
+  }
 }
 
 .static-core__ring,
@@ -1248,7 +1266,9 @@ button {
 
 .hero-title {
   margin: 1.4rem 0 0;
-  font-size: clamp(2.8rem, 8vw, 4.5rem);
+  /* Height-aware cap: a 544px-wide column at 72px wraps to six lines, which
+     outgrows the sticky hero on 1080p and clips the note below it. */
+  font-size: clamp(2.4rem, min(8vw, 5.6vh), 4.5rem);
   font-weight: 800;
   line-height: 1.1;
 }
@@ -2952,4 +2972,33 @@ button {
   25% { transform: translate(20px,20px) scale(1.1) rotate(-90deg); border-radius: 25%; }
   50% { transform: translate(0,-40px) scale(1.3) rotate(-180deg); border-radius: 100%; }
   75% { transform: translate(-20px,-20px) scale(0.9) rotate(-270deg); border-radius: 75%; }
+}
+
+/* ─── Hero height guards (must live last: they override base display rules) ───
+   The sticky stage clips overflow, so trailing extras yield as height shrinks,
+   worst-case first: scroll hint, live note, then summary/CTA spacing. */
+@media (max-height: 1100px) {
+  .core-scroll-hint {
+    display: none;
+  }
+}
+
+@media (max-height: 900px) {
+  .live-note {
+    display: none;
+  }
+}
+
+@media (max-height: 820px) {
+  .hero-summary {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: var(--spacing-standard);
+  }
+
+  .hero-actions {
+    margin-top: var(--spacing-standard);
+  }
 }

@@ -20,3 +20,9 @@ test-results/
 graphify-out/cache/
 .graphify_*
 .opencode/
+
+# Local Nuclear plugin build with the ListenBrainz token baked in.
+plugins/nuclear-listenbrainz-local/
+
+# Wrangler local build state.
+.wrangler/

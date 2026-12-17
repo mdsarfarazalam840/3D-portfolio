@@ -26,8 +26,11 @@ import CenterUnderline from "@/components/ui/underline-center";
 import ComesInGoesOutUnderline from "@/components/ui/underline-comes-in-goes-out";
 import GoesOutComesInUnderline from "@/components/ui/underline-goes-out-comes-in";
 import { featuredProjects, type Project } from "@/data/projects";
+import { coreLayers } from "@/lib/core-progress";
+import { descentForLayer } from "@/lib/deep-link";
+import { blogHref } from "@/data/blog";
 import { subscribeQualityTier } from "@/lib/identity";
-import CoreStage from "@/components/core/CoreStage";
+import CoreStage, { type CoreStageHandle } from "@/components/core/CoreStage";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -168,6 +171,8 @@ type SpotifyTrack = {
   albumArt: string;
   playedAt: string;
   url: string;
+  /** Player the listen came from, e.g. "Spotify" or "Nuclear". */
+  source?: string;
 };
 
 type PaletteItem = {
@@ -289,6 +294,7 @@ function App() {
   const deferredCommandQuery = useDeferredValue(commandQuery);
   const isMobile = useIsMobile();
   const [isLoading, setIsLoading] = useState(true);
+  const coreStageRef = useRef<CoreStageHandle | null>(null);
 
   useEffect(() => {
     // Loader is a curtain, not a gate: lift it once the document is ready so
@@ -381,6 +387,22 @@ function App() {
         keywords: ["contact", "email", "phone", "resume"],
         action: () => scrollToSelector("#contact"),
       },
+      {
+        id: "page-blog",
+        group: "Pages",
+        title: "Field notes",
+        description: "Read the blog: WebGPU rendering, incident response, platform notes.",
+        keywords: ["blog", "writing", "posts", "notes", "rss"],
+        action: () => openHref(blogHref()),
+      },
+      ...coreLayers.map<PaletteItem>((layer, index) => ({
+        id: `depth-${layer.id}`,
+        group: "Pages",
+        title: `Depth 0${index + 1} · ${layer.label}`,
+        description: `Jump to the ${layer.label} layer of the Core (${layer.detail}).`,
+        keywords: ["depth", "layer", "core", layer.id, layer.label.toLowerCase()],
+        action: () => coreStageRef.current?.jumpToDescent(descentForLayer(layer.id)),
+      })),
       ...featuredProjects.map<PaletteItem>((project) => ({
         id: `project-${project.title}`,
         group: "Projects",
@@ -1173,6 +1195,7 @@ function App() {
           <button onClick={() => scrollToSelector("#work")}>Work</button>
           <button onClick={() => scrollToSelector("#capabilities")}>Capabilities</button>
           <button onClick={() => scrollToSelector("#contact")}>Contact</button>
+          <a href={blogHref()}>Blog</a>
         </nav>
 
         <div className="header-actions">
@@ -1246,6 +1269,9 @@ function App() {
                 >
                   Contact
                 </button>
+                <a href={blogHref()} onClick={() => setMenuOpen(false)}>
+                  Blog
+                </a>
               </nav>
               <a className="mobile-menu__resume" download={resumeFileName} href={resumePdf}>
                 Resume
@@ -1358,7 +1384,11 @@ function App() {
           <div className="core-sticky">
             <div className="section-wash" aria-hidden="true" />
 
-            <CoreStage descentTarget={coreShellRef} />
+            <CoreStage
+              descentTarget={coreShellRef}
+              stageRef={coreStageRef}
+              onJumpToContact={() => scrollToSelector("#contact")}
+            />
 
             <motion.div
               className="hero-copy core-copy"
@@ -1589,7 +1619,7 @@ function App() {
                     <span className="spotify-widget__orbit" aria-hidden="true" />
                     <div className="spotify-widget__chrome">
                       <span className="spotify-pill">
-                        {spotifyNowPlaying ? "Now playing" : "Live audio signal"}
+                        {spotifyNowPlaying ? "Now playing" : "Live audio · Spotify · Nuclear · YTM"}
                       </span>
                     </div>
                     <div className="spotify-tracklist">
@@ -1608,7 +1638,7 @@ function App() {
                           <div>
                             <strong>{spotifyNowPlaying.title}</strong>
                             <small>{spotifyNowPlaying.artist}</small>
-                            <p>Now playing</p>
+                            <p>Now playing{spotifyNowPlaying.source ? ` · ${spotifyNowPlaying.source}` : ""}</p>
                           </div>
                         </a>
                       )}
@@ -1638,7 +1668,10 @@ function App() {
                             <div>
                               <strong>{track.title}</strong>
                               <small>{track.artist}</small>
-                              <p>{formatRelativeTime(track.playedAt)}</p>
+                              <p>
+                                {formatRelativeTime(track.playedAt)}
+                                {track.source ? <span className="spotify-source">{track.source}</span> : null}
+                              </p>
                             </div>
                           </a>
                         ))
@@ -1960,6 +1993,9 @@ function App() {
               <a href="https://github.com/mdsarfarazalam840" target="_blank" rel="noopener noreferrer">GitHub</a>
               <a href="mailto:md.sarfarazalam840@gmail.com">Email</a>
               <a href="https://www.linkedin.com/in/mdsarfarazalam840/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+              <a href={blogHref()}>Blog</a>
+              <a href={`${blogHref()}tags/`}>Tags</a>
+              <a href={new URL("rss.xml", document.baseURI).toString()}>RSS</a>
             </div>
           </div>
         </footer>

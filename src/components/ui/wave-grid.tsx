@@ -1,124 +1,94 @@
 "use client";
-import React, { useRef, useEffect } from "react";
+/**
+ * Wave Grid: an undulating dot lattice in perspective. Rows recede toward the
+ * horizon, a traveling wave lifts the surface, and the pointer drops a ripple
+ * that ripples outward and decays.
+ *
+ * Enhanced on the shared theme engine: perspective projection (near dots are
+ * larger and brighter), a second slower wave interferes with the first for a
+ * more organic surface, and rare amber crests mark where both waves align.
+ */
+import { useThemeCanvas, rgba, type ThemeFrame } from "@/lib/use-theme-canvas";
 import { identity } from "@/lib/identity";
 
+const SIGNAL: [number, number, number] = [56, 225, 255];
+const BONE: [number, number, number] = [233, 237, 242];
+const AMBER: [number, number, number] = [255, 180, 84];
+
+const COLS = 46;
+const ROWS = 30;
+
 export function WaveGrid({ className }: { className?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const mouseRef = useRef({ x: -9999, y: -9999 });
-  const rafRef = useRef<number>(0);
-  const timeRef = useRef(0);
+  const canvasRef = useThemeCanvas(paint, { maxDpr: 2, mobileDpr: 1.5 });
 
-  const withAlpha = (hex: string, a: number) => {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r},${g},${b},${a})`;
-  };
+  return <canvas ref={canvasRef} className={className} style={{ position: "fixed", inset: 0, zIndex: 0 }} />;
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  function paint({ ctx, width, height, time, pointer }: ThemeFrame) {
+    const w = width;
+    const h = height;
+    const t = time * 0.8;
 
-    let W: number, H: number;
-    const COLS = 50;
-    const ROWS = 35;
-    let spacingX: number, spacingY: number;
-    let offsetX: number, offsetY: number;
-    const baseZ: number[][] = [];
+    ctx.fillStyle = identity.ink;
+    ctx.fillRect(0, 0, w, h);
 
-    function resize() {
-      const isMobile = window.innerWidth < 768;
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 3);
-      W = window.innerWidth;
-      H = window.innerHeight;
-      canvas!.width = W * dpr;
-      canvas!.height = H * dpr;
-      canvas!.style.width = W + "px";
-      canvas!.style.height = H + "px";
-      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const horizon = h * 0.18;
+    const planeH = h - horizon;
+    const mx = pointer.active ? pointer.x : -9999;
+    const my = pointer.active ? pointer.y : -9999;
 
-      spacingX = W / (COLS + 1);
-      spacingY = H / (ROWS + 1);
-      offsetX = spacingX;
-      offsetY = spacingY;
-    }
+    for (let r = 0; r < ROWS; r++) {
+      // Depth 0 (far) -> 1 (near).
+      const depth = r / (ROWS - 1);
+      const ease = depth * depth;
+      const yBase = horizon + ease * planeH;
+      const spread = 0.25 + ease * 1.35;
+      const scale = 0.2 + ease * 1.2;
 
-    resize();
-    window.addEventListener("resize", resize);
+      for (let c = 0; c < COLS; c++) {
+        const cx = c / (COLS - 1) - 0.5;
+        const x = w / 2 + cx * w * spread;
 
-    const handleMouse = (e: MouseEvent) => {
-      mouseRef.current.x = e.clientX;
-      mouseRef.current.y = e.clientY;
-    };
-    const handleLeave = () => {
-      mouseRef.current.x = -9999;
-      mouseRef.current.y = -9999;
-    };
-    window.addEventListener("mousemove", handleMouse);
-    window.addEventListener("mouseleave", handleLeave);
+        const wave =
+          Math.sin(cx * 6 + t) * Math.cos((depth * 3 - t * 0.7)) * 14 +
+          Math.sin(cx * 2.6 - depth * 5 + t * 1.3) * 8;
 
-    function animate(ts: number) {
-      timeRef.current = ts * 0.0008;
-      ctx!.clearRect(0, 0, W, H);
+        const dx = mx - x;
+        const dy = my - yBase;
+        const dist = Math.hypot(dx, dy);
+        const ripple = dist < 200 ? Math.cos(dist * 0.03 - t * 5) * ((200 - dist) / 200) * 26 : 0;
 
-      const mx = mouseRef.current.x;
-      const my = mouseRef.current.y;
-      const t = timeRef.current;
+        const y = yBase + wave * (0.4 + ease) + ripple;
 
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          const x = offsetX + c * spacingX;
-          const y = offsetY + r * spacingY;
+        const crest = Math.sin(cx * 5 + depth * 6 + t * 0.9);
+        const flare = crest > 0.95 && ripple > 10;
+        const hot = dist < 140;
+        const brightness = 0.18 + ease * 0.4 + Math.max(0, crest) * 0.18;
+        const alpha = Math.min(brightness * (hot ? 1.6 : 1), 0.95);
 
-          const wave = Math.sin(x * 0.008 + t) * Math.cos(y * 0.008 + t * 0.7) * 30;
-          const dx = mx - x;
-          const dy = my - y;
-          const dist = Math.hypot(dx, dy);
-          const ripple = dist < 180 ? Math.cos(dist * 0.025 - t * 4) * (180 - dist) / 180 * 25 : 0;
+        const color = flare ? AMBER : hot ? BONE : SIGNAL;
+        const size = (0.8 + ease * 2) * (1 + Math.max(0, ripple) * 0.02);
 
-          const z = wave + ripple;
-          const sx = x + z * 0.15;
-          const sy = y + z * 0.12;
+        ctx.beginPath();
+        ctx.arc(x, y, size, 0, Math.PI * 2);
+        ctx.fillStyle = rgba(color, alpha);
+        ctx.fill();
 
-          const distNorm = dist / Math.max(W, H);
-          const bright = 0.25 + 0.35 * (1 - distNorm);
-          const alpha = 0.2 + 0.5 * Math.max(0, Math.sin(x * 0.005 + y * 0.005 + t) * 0.5 + 0.5);
-
-          // Identity palette: signal cyan field, bone at the pointer, rare amber crest
-          const crest = Math.sin(x * 0.003 + y * 0.003 + t * 0.5);
-          const flare = crest > 0.94 && ripple > 8;
-          const hot = dist < 130;
-          const dotColor = flare
-            ? withAlpha(identity.incident, alpha * 0.95)
-            : withAlpha(hot ? identity.bone : identity.signal, alpha * (hot ? 0.9 : 0.5 + 0.3 * crest));
-
-          ctx!.beginPath();
-          ctx!.arc(sx, sy, 1.5 + z * 0.02, 0, Math.PI * 2);
-          ctx!.fillStyle = dotColor;
-          ctx!.fill();
+        // A faint trail on the near rows gives the surface some body.
+        if (ease > 0.5) {
+          ctx.beginPath();
+          ctx.arc(x, y, size * 2.6, 0, Math.PI * 2);
+          ctx.fillStyle = rgba(color, alpha * 0.1);
+          ctx.fill();
         }
       }
-
-      rafRef.current = requestAnimationFrame(animate);
     }
 
-    rafRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("mousemove", handleMouse);
-      window.removeEventListener("mouseleave", handleLeave);
-      cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className={className}
-      style={{ position: "fixed", inset: 0, zIndex: 0 }}
-    />
-  );
+    // Horizon haze so the far edge fades instead of ending on a hard line.
+    const haze = ctx.createLinearGradient(0, horizon - h * 0.1, 0, horizon + h * 0.25);
+    haze.addColorStop(0, rgba([4, 6, 8], 0.9));
+    haze.addColorStop(0.5, rgba([6, 34, 43], 0.35));
+    haze.addColorStop(1, "transparent");
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, w, horizon + h * 0.25);
+  }
 }

@@ -1,0 +1,12 @@
+{
+  "name": "nuclear-listenbrainz",
+  "version": "1.0.1",
+  "description": "Scrobble Nuclear Player listens to ListenBrainz, so they appear in the portfolio's live audio widget.",
+  "author": "Md Sarfaraz Alam",
+  "license": "MIT",
+  "main": "index.ts",
+  "nuclear": {
+    "displayName": "ListenBrainz Scrobbler",
+    "categories": ["integration"]
+  }
+}

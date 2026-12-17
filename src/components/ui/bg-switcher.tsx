@@ -31,6 +31,25 @@ export function BgSwitcher() {
     }
   }, [open]);
 
+  // Arrow keys move between themes, Enter selects, Escape closes.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const index = backgrounds.findIndex((b) => b.id === currentBg);
+      const next = (index + (e.key === "ArrowDown" ? 1 : -1) + backgrounds.length) % backgrounds.length;
+      setBg(backgrounds[next].id);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, currentBg, setBg]);
+
   const handleSelect = (id: BackgroundId) => {
     setBg(id);
     setOpen(false);
@@ -42,7 +61,8 @@ export function BgSwitcher() {
         ref={triggerRef}
         className="bg-switcher__trigger"
         onClick={() => setOpen((v) => !v)}
-        aria-label="Switch background"
+        aria-label="Switch background theme"
+        aria-haspopup="menu"
         aria-expanded={open}
         type="button"
       >
@@ -55,16 +75,23 @@ export function BgSwitcher() {
         <div
           className="bg-switcher__dropdown bg-switcher__dropdown--portaled"
           ref={dropdownRef}
+          role="menu"
+          aria-label="Background themes"
           style={window.innerWidth > 720 ? { top: pos.top, right: pos.right } : undefined}
         >
-          {backgrounds.map((bg) => (
+          {backgrounds.map((bg, index) => (
             <button
               key={bg.id}
               className={`bg-switcher__option${bg.id === currentBg ? " bg-switcher__option--active" : ""}`}
               onClick={() => handleSelect(bg.id)}
+              role="menuitemradio"
+              aria-checked={bg.id === currentBg}
+              style={{ ["--theme-accent" as string]: bg.accent, animationDelay: `${index * 24}ms` }}
               type="button"
             >
-              <span className="bg-switcher__option-icon">{bg.icon}</span>
+              <span className="bg-switcher__swatch" aria-hidden="true">
+                <span className="bg-switcher__swatch-icon">{bg.icon}</span>
+              </span>
               <div className="bg-switcher__option-text">
                 <span className="bg-switcher__option-name">{bg.name}</span>
                 <span className="bg-switcher__option-desc">{bg.description}</span>

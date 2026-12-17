@@ -9,6 +9,8 @@ interface SpotifyTrack {
   albumArt: string;
   playedAt: string;
   url: string;
+  /** Player the listen came from, e.g. "Spotify" or "Nuclear" (submission client). */
+  source?: string;
 }
 
 interface SpotifyResponse {
@@ -49,7 +51,12 @@ async function loadHistory(kv: KVNamespace): Promise<SpotifyTrack[]> {
       t.url !== valid[i]?.url || t.albumArt !== valid[i]?.albumArt
     );
     if (needsSave || cleaned.length !== raw.length) {
-      await kv.put(HISTORY_KEY, JSON.stringify(cleaned.slice(0, MAX_TRACKS)));
+      // Migration/upgrade write; a quota failure must not fail the request.
+      try {
+        await kv.put(HISTORY_KEY, JSON.stringify(cleaned.slice(0, MAX_TRACKS)));
+      } catch {
+        // Ignore: the in-memory list is what the response uses.
+      }
     }
 
     return cleaned;
@@ -59,7 +66,29 @@ async function loadHistory(kv: KVNamespace): Promise<SpotifyTrack[]> {
 }
 
 async function saveHistory(kv: KVNamespace, tracks: SpotifyTrack[]): Promise<void> {
-  await kv.put(HISTORY_KEY, JSON.stringify(tracks.slice(0, MAX_TRACKS).map(cleanTrack)));
+  const payload = JSON.stringify(tracks.slice(0, MAX_TRACKS).map(cleanTrack));
+  // KV free tier allows ~1k writes/day; only write when something changed,
+  // otherwise every poll burns the quota and the widget 500s for the rest of
+  // the day once it's exhausted.
+  const existing = await kv.get(HISTORY_KEY, "text");
+  if (existing === payload) return;
+  try {
+    await kv.put(HISTORY_KEY, payload);
+  } catch {
+    // Quota exhausted: serve the merged list anyway; next poll retries.
+  }
+}
+
+/** Human player name from ListenBrainz submission metadata. */
+function playerSource(additional?: { music_service_name?: string; submission_client?: string }): string | undefined {
+  const service = additional?.music_service_name ?? "";
+  const client = additional?.submission_client ?? "";
+  if (/spotify/i.test(service)) return "Spotify";
+  // Nuclear Player appears as the app itself or as its scrobbler.
+  if (/nuclear/i.test(service) || /nuclear/i.test(client)) return "Nuclear";
+  // ytm-rs scrobbles natively; it reports YouTube Music as the service.
+  if (/youtube\s*music|ytm/i.test(service) || /ytm-rs/i.test(client)) return "YT Music";
+  return service || undefined;
 }
 
 function coverArtUrl(mapping?: {
@@ -117,6 +146,10 @@ export default {
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
       "Content-Type": "application/json",
+      // Free-tier budget: the widget polls every 60s per visitor. A short
+      // edge cache means repeat polls rarely reach the worker at all, which
+      // also keeps ListenBrainz and KV calls far below their limits.
+      "Cache-Control": "public, max-age=60",
     };
 
     const url = new URL(request.url);
@@ -147,7 +180,7 @@ export default {
         return new Response(JSON.stringify({
           status: lbRes.status,
           body: tryParse(body),
-        }, null, 2), { headers: corsHeaders });
+        }, null, 2), { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
 
       // Fetch from ListenBrainz
@@ -171,6 +204,8 @@ export default {
               additional_info?: {
                 spotify_id?: string;
                 listening_from?: string;
+                music_service_name?: string;
+                submission_client?: string;
               };
               mbid_mapping?: {
                 release_mbid?: string;
@@ -210,6 +245,7 @@ export default {
           albumArt,
           playedAt: item.playing_now ? "now" : new Date(item.listened_at * 1000).toISOString(),
           url: trackUrl,
+          source: playerSource(meta.additional_info),
         });
 
         if (item.playing_now) {
@@ -260,7 +296,7 @@ export default {
     } catch (err) {
       return new Response(
         JSON.stringify({ error: String(err) }),
-        { status: 500, headers: corsHeaders },
+        { status: 500, headers: { ...corsHeaders, "Cache-Control": "no-store" } },
       );
     }
   },

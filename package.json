@@ -7,7 +7,9 @@
     "dev": "vite",
     "generate:live-data": "node scripts/generate-live-data.mjs",
     "test": "tsc -b --pretty false",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/generate-site.mjs",
+    "generate:og": "node scripts/generate-og.mjs",
+    "generate:site": "node scripts/generate-site.mjs",
     "preview": "vite preview",
     "test:e2e": "playwright test"
   },
@@ -23,7 +25,7 @@
     "three": "latest"
   },
   "devDependencies": {
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.0",
     "@tsparticles/engine": "^3.9.1",
     "@tsparticles/react": "^3.0.0",

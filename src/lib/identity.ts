@@ -42,11 +42,37 @@ export function detectQualityTier(): QualityTier {
   if (!hasWebGL) return 0;
 
   if (reduced) return 1;
-  if (small || cores <= 4 || memory <= 4) return 1;
+  if (small || cores <= 2 || memory <= 2) return 1;
   return 2;
 }
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === "undefined") return true;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Reactive quality tier: re-detects whenever the viewport crosses the mobile
+ * breakpoint or the window is resized. A one-shot detection at mount leaves
+ * the page locked into whatever the first measurement said, which is exactly
+ * how a desktop page ends up rendering the mobile tier until the user drags
+ * the window.
+ */
+export function subscribeQualityTier(onChange: (tier: QualityTier) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+
+  const update = () => onChange(detectQualityTier());
+  update();
+
+  const queries = [
+    window.matchMedia("(max-width: 768px)"),
+    window.matchMedia("(prefers-reduced-motion: reduce)"),
+  ];
+  queries.forEach((mq) => mq.addEventListener("change", update));
+  window.addEventListener("resize", update);
+
+  return () => {
+    queries.forEach((mq) => mq.removeEventListener("change", update));
+    window.removeEventListener("resize", update);
+  };
 }
